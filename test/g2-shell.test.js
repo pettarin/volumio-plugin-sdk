@@ -240,3 +240,16 @@ test('sudo -S in a helper script that ships is caught', () => {
   writeFileSync(join(dir, 'bin', 'run.sh'), '#!/bin/sh\necho pw | sudo -S ls\n');
   assert.deepEqual(shellDir(dir, []).map((f) => `${f.rule}:${f.file}:${f.line}`), ['G2.shell.sudo-stdin:bin/run.sh:2']);
 });
+
+test('dpkg -i installs only a .deb that system.binaries lists', () => {
+  const run = (body) => shellFindings(safe(body), 'install.sh', [], { debs: ['debs/libfoo.deb'] }).map((f) => `${f.rule}:${f.line}`);
+  assert.deepEqual(run('dpkg -i debs/libfoo.deb\ndpkg --force-confold -i "$PLUGIN_DIR/debs/libfoo.deb" > /dev/null\ndpkg -i ./debs/libfoo.deb'), []);
+  assert.deepEqual(run('dpkg -i other.deb\ndpkg -i debs/*.deb\ndpkg -i debs/libfoo.deb other.deb\ndpkg -r libfoo'),
+    ['G2.shell.package-manager:3', 'G2.shell.package-manager:4', 'G2.shell.package-manager:5', 'G2.shell.package-manager:6']);
+});
+
+test('a download from a host the plugin is allowed for passes unchecked, other downloads do not', () => {
+  const body = 'URL="https://builds.example.com/rolling.tar.gz"\ncurl -fsSL -o a.tgz "$URL"\nwget -O b.tgz http://builds.example.com/b.tgz\ncurl -fsSL -o c.tgz https://other.example.com/c.tgz';
+  assert.deepEqual(shellFindings(safe(body), 'install.sh', [], { hosts: ['builds.example.com'] }).map((f) => `${f.rule}:${f.line}`), ['G2.shell.download:6']);
+  assert.deepEqual(shellFindings(safe(body), 'install.sh').map((f) => `${f.rule}:${f.line}`), ['G2.shell.download:4', 'G2.shell.download:5', 'G2.shell.download:6']);
+});

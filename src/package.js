@@ -1,9 +1,9 @@
-import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
-import { check, load } from './check.js';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { binariesOf, check, load } from './check.js';
 import { runAudit } from './audit.js';
 import { licenceFindings } from './licence.js';
 import { toPackageJson } from './packageJson.js';
@@ -33,6 +33,11 @@ export function declaredArches(dir) {
   if (unknown.length) throw new Error(`Unsupported architecture: ${unknown.join(', ')}`);
   return arches;
 }
+
+const targetOf = (declared, arch) => {
+  const host = archOf(process.arch);
+  return arch ?? (declared.length && !declared.includes(host) ? declared[0] : host);
+};
 
 /** @param {Buffer} header the first bytes of a file @returns {string | undefined} */
 export const elfArch = (header) =>
@@ -72,7 +77,7 @@ const listBinaries = (dir) =>
       const start = header(path, TEXT_PROBE_BYTES);
       if (!start.includes(0)) return [];
       const arch = elfArch(start);
-      return [{ file, sha256: createHash('sha256').update(readFileSync(path)).digest('hex'), ...(arch && { arch }) }];
+      return [{ file, sha256: sha256Of(path), ...(arch && { arch }) }];
     });
 
 /**
@@ -114,6 +119,50 @@ export function nativeFindings(dir, arch) {
       fix: 'Build inside the target architecture container, as the Volumio workflow does',
     }));
 }
+
+const isElf = (path) => {
+  const start = header(path, 4);
+  return start.length === 4 && start.readUInt32BE(0) === 0x7f454c46;
+};
+const sha256Of = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+
+const fetchBinaries = (src, stage, target) => {
+  for (const { path, url } of binariesOf(load(src).manifest)) {
+    const from = url?.[target];
+    const to = resolve(stage, path);
+    if (typeof from !== 'string' || !to.startsWith(resolve(stage) + sep)) continue;
+    rmSync(to, { recursive: true, force: true });
+    mkdirSync(dirname(to), { recursive: true });
+    const result = spawnSync('curl', ['-fsSL', '--proto-redir', '=https', '--retry', '3', '-o', to, from], { stdio: ['ignore', 2, 'inherit'] });
+    if (result.error || result.status !== 0) {
+      rmSync(to, { force: true });
+      process.stderr.write(`Could not download ${from} to ${path}\n`);
+    } else if (isElf(to)) {
+      chmodSync(to, 0o755);
+    }
+  }
+};
+
+const binaryFindings = (stage, binaries, target) => {
+  const shipped = files(stage);
+  const listed = new Set(binaries.map((b) => b.path));
+  const finding = (rule, file, message, fix) => ({ rule, severity: severityFor(rule), file, message, fix });
+  const undeclared = shipped
+    .filter((file) => !file.split('/').includes('node_modules') && !listed.has(file) && (file.endsWith('.deb') || isElf(join(stage, file))))
+    .sort()
+    .map((file) => finding('G2.binary.undeclared', file, 'a binary that system.binaries does not list',
+      'List it in system.binaries in volumio-plugin.json, with its sha256 for each architecture, and the url the build downloads it from when it is not committed'));
+  const pinned = binaries
+    .filter((b) => typeof b.sha256?.[target] === 'string' || typeof b.url?.[target] === 'string' || shipped.includes(b.path))
+    .flatMap(({ path, sha256 }) => {
+      const want = sha256?.[target];
+      if (!shipped.includes(path)) return [finding('G2.binary.sha256', path, `not in the ${target} package: missing, or its download failed`, 'Commit it at this path, or give a url that serves it')];
+      if (typeof want !== 'string') return [finding('G2.binary.sha256', path, `ships for ${target}, and system.binaries gives no sha256 for ${target}`, `Add its ${target} sha256 to system.binaries`)];
+      const found = sha256Of(join(stage, path));
+      return found === want ? [] : [finding('G2.binary.sha256', path, `sha256 ${found}, not ${want} as system.binaries says for ${target}`, 'Check where it comes from, then update its sha256 in system.binaries')];
+    });
+  return [...undeclared, ...pinned];
+};
 
 // npm's output goes to stderr: stdout carries only what package reports (findings, zip, sha256).
 const run = (cmd, args, cwd) => {
@@ -166,13 +215,14 @@ const zip = (stage, target, epoch) => {
  * the gates do (sealPackage).
  * @param {string} src plugin source folder
  * @param {string} stage empty folder
- * @param {{ out: string }} options the out folder, left out of the copy
+ * @param {{ out: string, arch?: string }} options the out folder, left out of the copy; the architecture built for
  */
-export function preparePackage(src, stage, { out }) {
+export function preparePackage(src, stage, { out, arch }) {
   // An out folder inside the plugin would ship the packages built before.
   const ships = (p) => !NOT_SHIPPED.has(relative(src, p).split('/')[0]) && resolve(p) !== resolve(out);
   cpSync(src, stage, { recursive: true, filter: ships });
   installDependencies(stage, load(stage).pkg ?? {});
+  fetchBinaries(src, stage, targetOf(load(src).manifest?.arch ?? [], arch));
 }
 
 /**
@@ -188,9 +238,7 @@ export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions
   const source = load(src);
   // On a machine the plugin does not declare, such as an arm64 Mac, build for one it does:
   // G3 still stops a native module built for this machine.
-  const host = archOf(process.arch);
-  const declared = source.manifest?.arch ?? [];
-  const target = arch ?? (declared.length && !declared.includes(host) ? declared[0] : host);
+  const target = targetOf(source.manifest?.arch ?? [], arch);
   // Volumio reads package.json: with volumio-plugin.json, it is generated from volumio-plugin.json as the build left it.
   // Removed first: a link left by the build would carry the write outside the stage.
   const built = load(stage);
@@ -203,7 +251,7 @@ export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions
   // The build can add dependencies: decide on the manifest that ships.
   const shipped = existsSync(pkgFile) ? JSON.parse(readFileSync(pkgFile, 'utf8')) : {};
   const dependencies = hasProdDeps(shipped) ? [...runAudit(stage), ...licenceFindings(stage)] : [];
-  const findings = [...gates.findings, ...lockfileFindings(src, source.pkg ?? {}), ...dependencies, ...nativeFindings(stage, target)];
+  const findings = [...gates.findings, ...lockfileFindings(src, source.pkg ?? {}), ...dependencies, ...nativeFindings(stage, target), ...binaryFindings(stage, binariesOf(source.manifest), target)];
 
   const name = `${gates.id}-${gates.version}-${target}`;
   mkdirSync(out, { recursive: true });

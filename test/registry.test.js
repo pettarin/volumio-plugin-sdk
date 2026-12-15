@@ -20,3 +20,10 @@ test('a plugin belongs to one function only', () => {
 test('an undecided function lists at least two candidates', () => {
   assert.deepEqual(registry.filter((f) => f.plugin === null && (f.duplicates ?? []).length < 2).map((f) => f.id), []);
 });
+
+test('each plugin allowed a dynamic checksum names its hosts and why', () => {
+  const dynamic = JSON.parse(readFileSync(new URL('../registry/dynamic-binaries.json', import.meta.url), 'utf8'));
+  const hostname = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+  assert.deepEqual(dynamic.filter((d) => !d.plugin || !d.reason || !d.hosts?.length || !d.hosts.every((h) => hostname.test(h))), []);
+  assert.equal(new Set(dynamic.map((d) => d.plugin)).size, dynamic.length);
+});

@@ -7,11 +7,15 @@ import { g2 } from './g2/index.js';
 import { severityFor } from './severity.js';
 
 export const REGISTRY = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8')).map((f) => f.id);
+const DYNAMIC = JSON.parse(readFileSync(new URL('../registry/dynamic-binaries.json', import.meta.url), 'utf8'));
 
 /** @typedef {{ rule: string, severity: 'error' | 'warning', message: string, fix?: string, path?: string }} Finding */
 
 /** A finding at the severity its rule has: src/severity.js decides. */
 const finding = (rule, message, fix, path) => ({ rule, severity: severityFor(rule), message, ...(fix && { fix }), ...(path && { path }) });
+
+export const binariesOf = (manifest) =>
+  (Array.isArray(manifest?.system?.binaries) ? manifest.system.binaries : []).filter((b) => typeof b?.path === 'string');
 
 const readJson = (file) => {
   try {
@@ -92,7 +96,7 @@ const fileFindings = (dir) => {
 // Rules only check runs: package builds package.json from the manifest itself.
 export const SOURCE_ONLY = ['G1.package-json'];
 // Rules only package runs: they read the built package, after the build installed the dependencies.
-const PACKAGE_ONLY = ['G2.audit', 'G2.licence', 'G3.lockfile', 'G3.native-arch'];
+const PACKAGE_ONLY = ['G2.audit', 'G2.licence', 'G2.binary', 'G3.lockfile', 'G3.native-arch'];
 const BUILT_ONLY = ['G1.main', 'G1.file.i18n'];
 
 /**
@@ -110,7 +114,12 @@ export function check(dir, { functions = REGISTRY, built = false } = {}) {
     ...ruleFindings(loaded, functions),
     ...(built ? builtFindings(dir, loaded) : generatedFindings(loaded)),
     ...fileFindings(dir),
-    ...g2(dir, { main: loaded.pkg.main, apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [] }),
+    ...g2(dir, {
+      main: loaded.pkg.main,
+      apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [],
+      debs: binariesOf(loaded.manifest).map((b) => b.path).filter((p) => p.endsWith('.deb')),
+      hosts: DYNAMIC.filter((d) => d.plugin === loaded.manifest.id).flatMap((d) => d.hosts),
+    }),
     ...(loaded.source === 'package.json'
       ? [finding('G1.manifest-fields', `no volumio-plugin.json: write one, with ${loaded.todo.join(' and ')}`)]
       : []),

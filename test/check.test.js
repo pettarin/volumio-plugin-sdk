@@ -162,8 +162,8 @@ test('a licence file under any standard name: COPYING, LICENSE-MIT, UNLICENSE, a
 
 test('the result lists the rules check does not run: package runs them on the built package', () => {
   const dir = plugin({ ...required, 'volumio-plugin.json': baseManifest, 'package.json': { main: 'index.js' } });
-  assert.deepEqual(check(dir, opts).notRun, ['G1.main', 'G1.file.i18n', 'G2.audit', 'G2.licence', 'G3.lockfile', 'G3.native-arch']);
-  assert.deepEqual(check(dir, { ...opts, built: true }).notRun, ['G2.audit', 'G2.licence', 'G3.lockfile', 'G3.native-arch']);
+  assert.deepEqual(check(dir, opts).notRun, ['G1.main', 'G1.file.i18n', 'G2.audit', 'G2.licence', 'G2.binary', 'G3.lockfile', 'G3.native-arch']);
+  assert.deepEqual(check(dir, { ...opts, built: true }).notRun, ['G2.audit', 'G2.licence', 'G2.binary', 'G3.lockfile', 'G3.native-arch']);
 });
 
 test("G2 treats package.json main as a module the backend loads, shebang or not", () => {

@@ -28,7 +28,7 @@ test('check says how many errors and warnings it found, and which tools did not 
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout.split('\n')[0], '✔ my_radio: no errors, no warnings');
   assert.match(run.stdout, /Not checked here as the Volumio build does: ShellCheck is not installed; gitleaks is not installed\n/);
-  assert.match(run.stdout, /Not run by check: G1\.main, G1\.file\.i18n, G2\.audit, G2\.licence, G3\.lockfile, G3\.native-arch/);
+  assert.match(run.stdout, /Not run by check: G1\.main, G1\.file\.i18n, G2\.audit, G2\.licence, G2\.binary, G3\.lockfile, G3\.native-arch/);
 });
 
 test('check says when a tool here is not the version the Volumio build runs, in text and in --json', () => {
@@ -42,7 +42,7 @@ test('check says when a tool here is not the version the Volumio build runs, in 
   assert.match(cli(['check', dir], env).stdout, /ShellCheck 0\.8\.0 runs here, the Volumio build runs 0\.9\.0/);
   const [result] = JSON.parse(cli(['check', dir, '--json'], env).stdout);
   assert.deepEqual(result.toolGaps, ['ShellCheck 0.8.0 runs here, the Volumio build runs 0.9.0', 'gitleaks is not installed']);
-  assert.deepEqual(result.notRun, ['G1.main', 'G1.file.i18n', 'G2.audit', 'G2.licence', 'G3.lockfile', 'G3.native-arch']);
+  assert.deepEqual(result.notRun, ['G1.main', 'G1.file.i18n', 'G2.audit', 'G2.licence', 'G2.binary', 'G3.lockfile', 'G3.native-arch']);
 });
 
 test('arch --sandbox prints only the declared architectures that have a sandbox', () => {
