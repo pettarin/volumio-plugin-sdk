@@ -151,3 +151,25 @@ test('publish without the store variables is a usage error', () => {
   assert.equal(run.status, 2);
   assert.match(run.stderr, /VOLUMIO_STORE_EMAIL/);
 });
+
+test('publish refuses a version older than the newest the store returns, before any upload', async () => {
+  const store = fakeStore([stored([['1.2.0', ['armhf']], ['1.0.0', ['armhf']]])]);
+  await assert.rejects(publish({ dirs: [gated({ version: '1.1.0' })], ...deps(store) }), /my_radio 1\.1\.0 is older than 1\.2\.0 in the store/);
+  assert.deepEqual(store.calls, ['get']);
+});
+
+test('publish still fills a missing arch of a version the store lists, even when a newer one exists', async () => {
+  const dirs = [gated({ arch: 'armhf', version: '1.1.0' }), gated({ arch: 'amd64', version: '1.1.0' })];
+  const store = fakeStore([stored([['1.2.0', ['armhf']], ['1.1.0', ['armhf']]]), stored([['1.2.0', ['armhf']], ['1.1.0', ['armhf', 'amd64']]])]);
+  assert.deepEqual((await publish({ dirs, ...deps(store) })).published, ['amd64']);
+});
+
+test('publish through the CLI refuses a bad artifact or a superseded version before signing in', () => {
+  const env = { PATH: process.env.PATH, VOLUMIO_STORE_API_KEY: 'k', VOLUMIO_STORE_EMAIL: 'e', VOLUMIO_STORE_PASSWORD: 'p', VOLUMIO_STORE_URL: 'http://127.0.0.1:1' };
+  const bad = spawnSync(process.execPath, [CLI, 'publish', gated({ errors: 1 })], { encoding: 'utf8', env });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /gate error/);
+  const superseded = spawnSync(process.execPath, [CLI, 'publish', gated(), '--version', '9.9.9'], { encoding: 'utf8', env });
+  assert.equal(superseded.status, 1);
+  assert.match(superseded.stderr, /superseded: built 1\.0\.0, expected 9\.9\.9/);
+});

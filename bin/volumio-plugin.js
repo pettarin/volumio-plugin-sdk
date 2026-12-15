@@ -202,8 +202,17 @@ const commands = {
       if (missing.length) process.stderr.write(`Missing ${missing.join(', ')}\n`);
       return usage();
     }
-    const token = await storeLogin({ apiKey: env.VOLUMIO_STORE_API_KEY, email: env.VOLUMIO_STORE_EMAIL, password: env.VOLUMIO_STORE_PASSWORD });
-    const store = storeClient({ token, url: env.VOLUMIO_STORE_URL || STORE_URL });
+    let client;
+    const connect = () => {
+      client ??= storeLogin({ apiKey: env.VOLUMIO_STORE_API_KEY, email: env.VOLUMIO_STORE_EMAIL, password: env.VOLUMIO_STORE_PASSWORD })
+        .then((token) => storeClient({ token, url: env.VOLUMIO_STORE_URL || STORE_URL }));
+      return client;
+    };
+    const store = {
+      getPlugin: async (id) => (await connect()).getPlugin(id),
+      upload: async (zip, fileName) => (await connect()).upload(zip, fileName),
+      post: async (record) => (await connect()).post(record),
+    };
     const result = await publish({ dirs, store, expectVersion: values.version, sleep, uuid: randomUUID, today: new Date() });
     process.stdout.write(`✔ ${result.id} ${result.version} published to beta: ${result.published.join(', ')}\n`);
     if (result.hidden) process.stdout.write(`Hidden until a Volumio moderator verifies ${result.id}.\n`);

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import semver from 'semver';
 
 export const REQUIRED = ['name', 'version', 'description', 'volumio_info.prettyName', 'volumio_info.plugin_type'];
 
@@ -76,6 +77,9 @@ export async function publish({ dirs, store, expectVersion, sleep, uuid, today }
   const { id, version, arches, pkg } = readGated(dirs);
   if (expectVersion && expectVersion !== version) throw new Error(`superseded: built ${version}, expected ${expectVersion}`);
   let plugin = await store.getPlugin(id);
+  const listed = (plugin?.versions ?? []).map((v) => v.version);
+  const newest = listed.reduce((top, v) => (top === undefined || semver.gt(v, top) ? v : top), undefined);
+  if (newest && !listed.includes(version) && semver.gt(newest, version)) throw new Error(`${id} ${version} is older than ${newest} in the store`);
   const missing = missingArches(plugin, version, arches.map((a) => a.arch));
   if (!missing.length) throw new Error(`${id} ${version} is already in the store`);
   for (const arch of missing) {
