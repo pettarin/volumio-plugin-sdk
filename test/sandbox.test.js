@@ -5,7 +5,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { packagePlugin } from '../src/package.js';
-import { confirmed, sandbox, sandboxBaseline, sandboxImage } from '../src/sandbox.js';
+import { confirmed, pendingJobs, sandbox, sandboxBaseline, sandboxImage } from '../src/sandbox.js';
 
 const HELLO = new URL('../examples/hello', import.meta.url);
 
@@ -103,6 +103,13 @@ test('a process the plugin leaves running after its stop is reported', { skip },
     "require('child_process').spawn('sleep', ['600'], { detached: true, stdio: 'ignore' }).unref();",
   );
   assert.deepEqual(rules(await sandbox(pkg(t, undefined, index), { baseline })), ['G5.leftover still running after the plugin stopped: sleep 600']);
+});
+
+test('pending systemd jobs are read from systemctl list-jobs as unit and type', () => {
+  const listed = '1852 bluetooth.service           restart waiting\n2126 volumio-flightmode.service  start   waiting\n';
+  assert.deepEqual(pendingJobs(listed), ['bluetooth.service restart', 'volumio-flightmode.service start']);
+  assert.deepEqual(pendingJobs(''), []);
+  assert.deepEqual(pendingJobs('No jobs running.\n'), []);
 });
 
 test('two baseline runs merge into one: the most restarts, every process left running', async () => {
