@@ -15,9 +15,9 @@ import { toolGaps } from '../src/tools.js';
 const USAGE = `Usage:
   volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> [--author <name>] [--skip-install]
   volumio-plugin check [plugin-dir ...] [--built] [--json]
-  volumio-plugin package [plugin-dir] [--out <dir>] [--report-only] [--prepare <stage> | --from <stage>]
+  volumio-plugin package [plugin-dir] [--out <dir>] [--arch <arch>] [--report-only] [--prepare <stage> | --from <stage>]
   volumio-plugin arch [plugin-dir] [--sandbox]
-  volumio-plugin deploy <device> [plugin-dir] [--zip <zip>]
+  volumio-plugin deploy <device> [plugin-dir] [--arch <arch> | --zip <zip>]
   volumio-plugin logs <device> [--seconds <n>]
   volumio-plugin sandbox <zip> [--json]
 `;
@@ -45,6 +45,12 @@ const notRunByCheck = (results) => {
 
 // Strict: an unknown option, or an option whose value looks like another option, is a usage error.
 const parse = (args, options = {}) => parseArgs({ args, options, allowPositionals: true });
+const targetOf = (dir, arch) => {
+  if (!arch) return undefined;
+  const declared = declaredArches(dir);
+  if (!declared.includes(arch)) throw new Error(`The plugin declares ${declared.join(', ')}, not ${arch}`);
+  return arch;
+};
 const usage = () => {
   process.stderr.write(USAGE);
   return 2;
@@ -111,7 +117,7 @@ const commands = {
   // Volumio build runs them in two containers, so no code of the plugin runs where the gates do.
   package(args) {
     const { values, positionals } = parse(args, {
-      out: { type: 'string', default: 'dist-plugin' }, 'report-only': { type: 'boolean' },
+      out: { type: 'string', default: 'dist-plugin' }, arch: { type: 'string' }, 'report-only': { type: 'boolean' },
       prepare: { type: 'string' }, from: { type: 'string' },
     });
     const dir = positionals[0] ?? '.';
@@ -120,7 +126,7 @@ const commands = {
       preparePackage(dir, values.prepare, { out: values.out });
       return 0;
     }
-    const options = { out: values.out, epoch: epochOf(dir), meta };
+    const options = { out: values.out, arch: targetOf(dir, values.arch), epoch: epochOf(dir), meta };
     const result = values.from ? sealPackage(dir, values.from, options) : packagePlugin(dir, options);
     process.stdout.write(print({ id: result.provenance.id, findings: result.provenance.gates.findings }));
     process.stdout.write(`${result.zip}\nsha256 ${result.sha256}\n`);
@@ -131,8 +137,8 @@ const commands = {
   },
   // Installs on a device of the local network, starts the plugin, prints what it logged.
   async deploy(args) {
-    const { values, positionals: [host, dir = '.'] } = parse(args, { zip: { type: 'string' } });
-    if (!host) return usage();
+    const { values, positionals: [host, dir = '.'] } = parse(args, { zip: { type: 'string' }, arch: { type: 'string' } });
+    if (!host || (values.zip && values.arch)) return usage();
     const loaded = load(dir);
     if (loaded.failure) throw new Error(loaded.failure.message);
     const plugin = { id: loaded.manifest.id, type: loaded.manifest.type };
@@ -142,7 +148,7 @@ const commands = {
     try {
       let zip = values.zip;
       if (out) {
-        const built = packagePlugin(dir, { out, epoch: Math.floor(Date.now() / 1000) });
+        const built = packagePlugin(dir, { out, arch: targetOf(dir, values.arch), epoch: Math.floor(Date.now() / 1000) });
         process.stdout.write(print({ id: plugin.id, findings: built.provenance.gates.findings }));
         if (!built.ok) return 1;
         zip = built.zip;
