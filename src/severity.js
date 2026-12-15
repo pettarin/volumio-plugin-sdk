@@ -30,6 +30,8 @@ const GRACE = new Set([
   'G2.shell.package-manager',
   'G2.shell.sudoers',
   'G2.shell.download',
+  'G2.binary.undeclared',
+  'G2.binary.sha256',
   'G2.shell.sudo-stdin',
   'G2.audit',
   'G2.licence.missing',

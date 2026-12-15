@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { archOf, declaredArches, elfArch, nativeFindings, packagePlugin, sealPackage } from '../src/package.js';
+import { archOf, declaredArches, elfArch, nativeFindings, packagePlugin, preparePackage, sealPackage } from '../src/package.js';
 import { check, SOURCE_ONLY } from '../src/check.js';
 
 const elf = (machine) => {
@@ -297,4 +297,56 @@ test('check and package report the same findings, apart from the rules each one 
     assert.ok(fromCheck.length > 0, src);
     assert.deepEqual(fromPackage, fromCheck, src);
   }
+});
+
+const sha = (b) => createHash('sha256').update(b).digest('hex');
+const withBinaries = (binaries, files = {}) => plugin({ 'volumio-plugin.json': { ...manifest, system: { binaries } }, ...files });
+const binaryFindings = (src) => packagePlugin(src, options(mkdtempSync(join(tmpdir(), 'vpk-out-')))).provenance.gates.findings
+  .filter((f) => f.rule.startsWith('G2.binary.')).map((f) => `${f.severity} ${f.rule} ${f.file}`);
+
+test('an ELF file or a .deb outside node_modules that system.binaries does not list is a warning', () => {
+  const src = withBinaries([{ path: 'bin/listed', sha256: { amd64: sha(elf(62)) } }], {
+    'bin/listed': elf(62), 'bin/tool': elf(62), 'debs/libfoo.deb': 'deb', 'node_modules/x/x.node': elf(62), 'assets/logo.png': Buffer.from([0x89, 0, 1]),
+  });
+  assert.deepEqual(binaryFindings(src), ['warning G2.binary.undeclared bin/tool', 'warning G2.binary.undeclared debs/libfoo.deb']);
+});
+
+test('a listed binary that is missing, or differs from its sha256 for the target, is a warning and still ships', () => {
+  const src = withBinaries([
+    { path: 'bin/good', sha256: { amd64: sha(elf(62)) } },
+    { path: 'bin/bad', sha256: { amd64: 'b'.repeat(64) } },
+    { path: 'bin/gone', sha256: { amd64: 'c'.repeat(64) } },
+    { path: 'bin/arm', sha256: { armhf: 'd'.repeat(64) } },
+    { path: 'debs/any.deb', sha256: { armhf: 'e'.repeat(64) } },
+  ], { 'bin/good': elf(62), 'bin/bad': elf(62), 'debs/any.deb': 'deb' });
+  const out = mkdtempSync(join(tmpdir(), 'vpk-out-'));
+  const result = packagePlugin(src, options(out));
+  assert.deepEqual(result.provenance.gates.findings.filter((f) => f.rule.startsWith('G2.binary.')).map((f) => `${f.severity} ${f.rule} ${f.file}`),
+    ['warning G2.binary.sha256 bin/bad', 'warning G2.binary.sha256 bin/gone', 'warning G2.binary.sha256 debs/any.deb']);
+  assert.ok(spawnSync('unzip', ['-Z1', result.zip], { encoding: 'utf8' }).stdout.split('\n').includes('bin/bad'));
+});
+
+test('prepare downloads each listed binary with a url for the target to its path, after the build', () => {
+  const upstream = mkdtempSync(join(tmpdir(), 'vpk-up-'));
+  writeFileSync(join(upstream, 'tool-amd64'), elf(62));
+  const src = withBinaries([
+    { path: 'bin/tool', url: { amd64: `file://${upstream}/tool-amd64`, armhf: `file://${upstream}/tool-armhf` }, sha256: { amd64: sha(elf(62)), armhf: 'a'.repeat(64) } },
+    { path: 'bin/missing', url: { amd64: `file://${upstream}/nothing` }, sha256: { amd64: 'b'.repeat(64) } },
+  ]);
+  const stage = mkdtempSync(join(tmpdir(), 'vpk-stage-'));
+  preparePackage(src, stage, { out: join(src, 'dist-plugin'), arch: 'amd64' });
+  assert.deepEqual(readFileSync(join(stage, 'bin/tool')), elf(62));
+  assert.equal(lstatSync(join(stage, 'bin/tool')).mode & 0o111, 0o111);
+  assert.equal(existsSync(join(stage, 'bin/missing')), false);
+  const { provenance } = sealPackage(src, stage, options(mkdtempSync(join(tmpdir(), 'vpk-out-'))));
+  assert.deepEqual(provenance.gates.findings.filter((f) => f.rule.startsWith('G2.binary.')).map((f) => `${f.rule} ${f.file}`), ['G2.binary.sha256 bin/missing']);
+});
+
+test('system.binaries takes a relative path, a sha256 per architecture and an https url', () => {
+  const findings = (binaries) => check(withBinaries(binaries), { functions: ['radio-paradise'] }).findings.filter((f) => f.rule === 'G1.schema').map((f) => f.path);
+  assert.deepEqual(findings([{ path: 'bin/tool', url: { amd64: 'https://e.example/t' }, sha256: { amd64: 'a'.repeat(64) } }]), []);
+  assert.deepEqual(findings([{ path: '/usr/bin/tool', sha256: { amd64: 'a'.repeat(64) } }]), ['/system/binaries/0/path']);
+  assert.deepEqual(findings([{ path: '../tool', sha256: { amd64: 'a'.repeat(64) } }]), ['/system/binaries/0/path']);
+  assert.deepEqual(findings([{ path: 'bin/tool', url: { amd64: 'http://e.example/t' }, sha256: { amd64: 'a'.repeat(64) } }]), ['/system/binaries/0/url/amd64']);
+  assert.deepEqual(findings([{ path: 'bin/tool', sha256: { i386: 'a'.repeat(64) } }]), ['/system/binaries/0/sha256/i386']);
 });

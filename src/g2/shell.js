@@ -57,6 +57,7 @@ const DPKG = /\bdpkg\s+([^\s;&|)`'"]+)/g;
 const DPKG_QUERY = /^(-l|--list|-s|--status|-L|--listfiles|-S|--search|-p|--print-avail|--print-architecture|--print-foreign-architectures|--compare-versions|--get-selections|--version)$/;
 const APT_MARK = /\bapt-mark\s+([^\s;&|)`'"]+)/g;
 const APT_KEY = /\bapt-key\b/;
+const DPKG_ARGS = /\bdpkg\s([^;&|)]*)/g;
 // What a print command runs: its command substitutions, not its text.
 const SUBSTITUTION = /\$\([^)]*\)|`[^`]*`/g;
 const APT_NAME = /^[a-z0-9][a-z0-9+.-]+$/;
@@ -92,7 +93,14 @@ const changeFindings = (file, verb, operands, apt) => {
     : [];
 };
 
-const aptFindings = (command, apt, file) => {
+const installsListedDebs = (args, debs) => {
+  const words = args.trim().split(/\s+/);
+  const operands = aptOperands(args).map((w) => w.replace(/["']/g, ''));
+  return words.some((w) => w === '-i' || w === '--install') && operands.length > 0 &&
+    operands.every((o) => o.endsWith('.deb') && !/[*?[]/.test(o) && debs.some((p) => o === p || o.endsWith(`/${p}`)));
+};
+
+const aptFindings = (command, apt, file, debs) => {
   const changes = file === 'uninstall.sh' ? ['install', 'remove', 'purge'] : ['install'];
   const allowed = file === 'uninstall.sh' ? 'apt-get update, and install, remove or purge of the packages in system.apt' : 'apt-get update, and apt-get install of the packages in system.apt';
   const refused = (what) => ({ message: `${file} runs ${what}`, fix: `${file} may run only ${allowed}` });
@@ -101,7 +109,8 @@ const aptFindings = (command, apt, file) => {
     if (APT_QUERY.has(sub)) return [];
     return changes.includes(sub) ? changeFindings(file, APT_CHANGES[sub], operands, apt) : [refused(`apt-get ${sub ?? ''}`.trim())];
   });
-  const dpkgs = [...command.matchAll(DPKG)].filter(([, option]) => !DPKG_QUERY.test(option)).map(([, option]) => refused(`dpkg ${option}`));
+  const listed = new Set([...command.matchAll(DPKG_ARGS)].filter(([, args]) => installsListedDebs(args, debs)).map((m) => m.index));
+  const dpkgs = [...command.matchAll(DPKG)].filter((m) => !DPKG_QUERY.test(m[1]) && !listed.has(m.index)).map(([, option]) => refused(`dpkg ${option}`));
   const marks = [...command.matchAll(APT_MARK)].filter(([, sub]) => !sub.startsWith('show')).map(([, sub]) => refused(`apt-mark ${sub}`));
   return [...apts, ...dpkgs, ...marks, ...(APT_KEY.test(command) ? [refused('apt-key')] : [])];
 };
@@ -173,7 +182,13 @@ const sumsFileOf = (piece) => {
   return operand && operand !== '-' ? unquote(operand) : undefined;
 };
 
-const downloadFindings = (lines, code) => {
+const fromHosts = (raw, hosts) => {
+  const url = (text) => hosts.some((h) => text.includes(`://${h}/`) || text.endsWith(`://${h}`));
+  const vars = raw.map((r) => r.match(/^\s*(?:export\s+|readonly\s+|local\s+)?([A-Za-z_]\w*)=(.*)$/)).filter((m) => m && url(m[2])).map((m) => m[1]);
+  return (line) => url(raw[line - 1]) || vars.some((v) => new RegExp(`\\$(?:${v}\\b|\\{${v}\\})`).test(raw[line - 1]));
+};
+
+const downloadFindings = (lines, code, hosts = []) => {
   const raw = lines.map((line) => line.match(CODE)[0]);
   const digestVars = raw.map((r) => r.match(DIGEST_VAR)?.[1]).filter(Boolean);
   const hasDigest = (r) => DIGEST.test(r) || digestVars.some((v) => r.includes(`$${v}`) || r.includes(`\${${v}}`));
@@ -207,7 +222,8 @@ const downloadFindings = (lines, code) => {
     if (sums) return trustedSums(sums);
     return names(r, d.out) && COMPUTES.test(c) && hasDigest(r);
   }));
-  return downloads.filter((d) => !checked(d)).map((d) => ({
+  const allowed = fromHosts(raw, hosts);
+  return downloads.filter((d) => !checked(d) && !allowed(d.line)).map((d) => ({
     line: d.line,
     message: d.shell ? 'a download run by a shell: nothing checks it before it runs'
       : d.out === undefined ? 'a download that no checksum can check: piped, or written where the script cannot name it' : 'a download with no checksum check',
@@ -237,8 +253,9 @@ const SECURITY = new Set(['G2.shell.package-manager', 'G2.shell.sudoers', 'G2.sh
  * @param {string} script
  * @param {string} file its path in the plugin
  * @param {string[]} [apt] the packages the manifest declares in system.apt
+ * @param {{ debs?: string[], hosts?: string[] }} [allowed] the .deb files dpkg -i may install; the hosts a download may come from unchecked
  */
-export function shellFindings(script, file, apt = []) {
+export function shellFindings(script, file, apt = [], { debs = [], hosts = [] } = {}) {
   const lines = script.split('\n');
   const code = lines.map(codeOf);
   const install = file !== 'uninstall.sh';
@@ -249,9 +266,9 @@ export function shellFindings(script, file, apt = []) {
   const perLine = lines.map((text, i) => [
     ...rules.filter((r) => ((!install && r.uninstallTest) || r.test).test(r.raw ? text.match(CODE)[0] : code[i])).map((r) => finding(r.rule, { ...r, line: i + 1 })),
     // On the line the tool is on, not on a line it continues from.
-    ...(APT_ON.test(code[i]) ? byLine('G2.shell.package-manager', aptFindings(commandsOf(continued(code, i)), apt, file).map((f) => ({ ...f, line: i + 1 }))) : []),
+    ...(APT_ON.test(code[i]) ? byLine('G2.shell.package-manager', aptFindings(commandsOf(continued(code, i)), apt, file, debs).map((f) => ({ ...f, line: i + 1 }))) : []),
   ]);
-  for (const f of byLine('G2.shell.download', downloadFindings(lines, code))) perLine[f.line - 1].push(f);
+  for (const f of byLine('G2.shell.download', downloadFindings(lines, code, hosts))) perLine[f.line - 1].push(f);
   const setE = file === 'install.sh' ? byLine('G2.shell.set-e', setEFindings(code, file)) : [];
   return [...setE, ...perLine.flatMap(onePerRule)];
 }
@@ -297,12 +314,13 @@ const isShellScript = (dir, file) => SHELL_NAME.test(file) || SHELL_SHEBANG.test
  * they get every rule and ShellCheck. A script they or the plugin start can do as much, so it gets the security rules.
  * @param {string} dir
  * @param {string[]} [apt] the packages the manifest declares in system.apt
+ * @param {{ debs?: string[], hosts?: string[] }} [allowed]
  */
-export function shellDir(dir, apt) {
+export function shellDir(dir, apt, allowed) {
   const run = RUN_BY_VOLUMIO.filter((file) => existsSync(join(dir, file)));
   const helpers = scannedFiles(dir).filter((file) => !run.includes(file) && isShellScript(dir, file));
   return [...run, ...helpers].flatMap((file) => {
     const script = readFileSync(join(dir, file), 'utf8');
-    return [...shellFindings(script, file, apt), ...(run.includes(file) ? shellcheck(script, file) : [])];
+    return [...shellFindings(script, file, apt, allowed), ...(run.includes(file) ? shellcheck(script, file) : [])];
   });
 }

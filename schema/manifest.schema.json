@@ -85,6 +85,37 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "pattern": "^/" }
+        },
+        "binaries": {
+          "description": "Every ELF file and .deb that ships outside node_modules. With url, the build downloads it to path; without, it is committed at path. Each is checked against its sha256 for the architecture being built",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "sha256"],
+            "properties": {
+              "path": { "description": "Relative to the plugin root", "type": "string", "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$)).+$" },
+              "sha256": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "armhf": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "amd64": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                }
+              },
+              "url": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "armhf": { "type": "string", "pattern": "^https://" },
+                  "amd64": { "type": "string", "pattern": "^https://" }
+                }
+              }
+            }
+          }
         }
       }
     },
