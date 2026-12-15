@@ -82,11 +82,12 @@ const gather = async () => {
   const prs = open.filter((pr) => pr.head.sha === env.HEAD_SHA).map(({ number, draft, user }) => ({ number, draft, user }));
   if (prs.length !== 1) return { prs, files: [] };
   const [{ number, user }] = prs;
+  const { changed_files: changedFiles } = await getJson(`${repo}/pulls/${number}`);
   const files = await pages(`${repo}/pulls/${number}/files`);
   const folder = oneFolder(files);
-  if (folder === null) return { prs, files };
+  if (folder === null) return { prs, files, changedFiles };
   const head = pluginOf(await headFiles(folder));
-  if (head === null) return { prs, files, head };
+  if (head === null) return { prs, files, changedFiles, head };
   const folders = masterIds();
   const isOnMaster = folders.some((entry) => entry.folder === folder);
   const master = isOnMaster ? pluginOf(masterFiles(folder)) : null;
@@ -95,8 +96,10 @@ const gather = async () => {
   return {
     prs,
     files,
+    changedFiles,
     head,
     master,
+    folderOnMaster: isOnMaster,
     idTaken: folders.some((entry) => entry.folder !== folder && entry.plugin?.id === head.id),
     artifacts,
     author: user.login,

@@ -5,6 +5,8 @@ import { MARKER, commentBody, decide, oneFolder, pluginOf } from '../src/automer
 const facts = (changes = {}) => ({
   prs: [{ number: 7, draft: false, user: { login: 'ann' } }],
   files: [{ filename: 'radio/index.js' }],
+  changedFiles: 1,
+  folderOnMaster: true,
   head: { id: 'radio', version: '1.1.0', arches: ['armhf', 'amd64'], missing: [] },
   master: { id: 'radio', version: '1.0.0', arches: ['armhf', 'amd64'], missing: [] },
   idTaken: false,
@@ -89,16 +91,16 @@ test('decide merges an author with maintain or admin access', () => {
 });
 
 test('decide merges a new folder from any author', () => {
-  const merged = decide(facts({ master: null, commitLogins: [], permission: 'none', storePlugin: null }));
+  const merged = decide(facts({ master: null, folderOnMaster: false, commitLogins: [], permission: 'none', storePlugin: null }));
   assert.deepEqual(merged, { merge: true, pr: 7, folder: 'radio', version: '1.1.0' });
 });
 
 test('decide refuses a new folder whose id another folder has', () => {
-  refused({ master: null, idTaken: true, storePlugin: null }, 'The plugin id radio is already used.');
+  refused({ master: null, folderOnMaster: false, idTaken: true, storePlugin: null }, 'The plugin id radio is already used.');
 });
 
 test('decide refuses a new folder whose id is in the store', () => {
-  refused({ master: null }, 'The plugin id radio is already used.');
+  refused({ master: null, folderOnMaster: false }, 'The plugin id radio is already used.');
 });
 
 test('decide refuses an id that changed', () => {
@@ -183,4 +185,27 @@ test('pluginOf returns null for unparsable JSON or no file', () => {
 test('pluginOf returns null for a manifest without a string id or version', () => {
   assert.equal(pluginOf({ 'volumio-plugin.json': JSON.stringify({ version: '1.0.0' }) }), null);
   assert.equal(pluginOf({ 'volumio-plugin.json': JSON.stringify({ id: 'radio', version: 2 }) }), null);
+});
+
+test('decide refuses when the file list is shorter than the changed files', () => {
+  refused({ changedFiles: 2 }, TWO_FOLDERS);
+});
+
+test('decide refuses a file list that reached the 3000 file limit', () => {
+  const files = Array.from({ length: 3000 }, (_, i) => ({ filename: `radio/f${i}.js` }));
+  refused({ files, changedFiles: 3000 }, TWO_FOLDERS);
+});
+
+test('decide refuses an existing folder whose plugin on master cannot be read', () => {
+  refused({ master: null, folderOnMaster: true }, 'The plugin in radio on master cannot be read; a maintainer must merge.');
+});
+
+test('decide refuses a folder name with unsafe characters', () => {
+  refused({ files: [{ filename: 'a;b/x.js' }] }, TWO_FOLDERS);
+  refused({ files: [{ filename: '-f/x.js' }] }, TWO_FOLDERS);
+});
+
+test('decide refuses an architecture with unsafe characters', () => {
+  const head = { id: 'radio', version: '1.1.0', arches: ['arm hf'], missing: [] };
+  refused({ head, artifacts: ['radio-arm hf'] }, 'The CI did not build radio for arm hf.');
 });

@@ -4,6 +4,9 @@ import { REQUIRED } from './publish.js';
 export const MARKER = '<!-- volumio-automerge -->';
 
 const WRITE_ACCESS = ['admin', 'maintain', 'write'];
+const MAX_LISTED_FILES = 3000;
+const SAFE_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const SAFE_ARCH = /^[a-z0-9]+$/;
 const BUILD_SUFFIXES = ['-build', '-sandbox'];
 
 const field = (object, path) => path.split('.').reduce((value, key) => value?.[key], object);
@@ -54,15 +57,15 @@ const refuse = (pr, reason) => ({ merge: false, pr, reason });
 const notBuilt = (folder, head, artifacts) => {
   const built = (arch) => {
     const name = `${folder}-${arch}`;
-    return artifacts.includes(name) && !BUILD_SUFFIXES.some((suffix) => name.endsWith(suffix));
+    return SAFE_ARCH.test(arch) && artifacts.includes(name) && !BUILD_SUFFIXES.some((suffix) => name.endsWith(suffix));
   };
   return head.arches.length === 0 || !head.arches.every(built)
     ? `The CI did not build ${folder} for ${head.arches.filter((arch) => !built(arch)).join(', ') || '(none)'}.`
     : null;
 };
 
-const idReason = ({ head, master, idTaken, storePlugin }) => {
-  if (master === null) return idTaken || storePlugin !== null ? `The plugin id ${head.id} is already used.` : null;
+const idReason = ({ head, master, folderOnMaster, idTaken, storePlugin }) => {
+  if (!folderOnMaster) return idTaken || storePlugin !== null ? `The plugin id ${head.id} is already used.` : null;
   return head.id === master.id ? null : `The plugin id changed from ${master.id} to ${head.id}.`;
 };
 
@@ -79,17 +82,19 @@ const versionReason = ({ head, master, storePlugin }) => {
 };
 
 export function decide(facts) {
-  const { prs, files, head, master, artifacts, author, commitLogins, permission, store } = facts;
+  const { prs, files, changedFiles, head, master, folderOnMaster, artifacts, author, commitLogins, permission, store } = facts;
   if (prs.length !== 1 || prs[0].draft) {
     return { merge: false, ...(prs.length === 1 ? { pr: prs[0].number } : {}), reason: 'No single open pull request for this commit.' };
   }
   const pr = prs[0].number;
   const folder = oneFolder(files);
-  if (folder === null || !head) return refuse(pr, 'The pull request changes more than one plugin folder, or files outside a plugin folder.');
+  const isListComplete = changedFiles === files.length && files.length < MAX_LISTED_FILES;
+  if (!isListComplete || folder === null || !SAFE_FOLDER.test(folder) || !head) return refuse(pr, 'The pull request changes more than one plugin folder, or files outside a plugin folder.');
+  if (folderOnMaster && master === null) return refuse(pr, `The plugin in ${folder} on master cannot be read; a maintainer must merge.`);
   const unbuilt = notBuilt(folder, head, artifacts);
   if (unbuilt) return refuse(pr, unbuilt);
   if (head.missing.length > 0) return refuse(pr, `package.json lacks ${head.missing.join(', ')}.`);
-  if (master !== null && !commitLogins.includes(author) && !WRITE_ACCESS.includes(permission)) {
+  if (folderOnMaster && !commitLogins.includes(author) && !WRITE_ACCESS.includes(permission)) {
     return refuse(pr, `${author} has no merged commit in ${folder} and no write access.`);
   }
   if (store === 'error') return refuse(pr, 'The store did not answer; a maintainer can merge by hand.');
