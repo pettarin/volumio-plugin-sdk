@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,9 @@ import { check, load } from '../src/check.js';
 import { deploy, followLog, pluginLog } from '../src/deploy.js';
 import { initPlugin } from '../src/init.js';
 import { declaredArches, packagePlugin, preparePackage, sealPackage } from '../src/package.js';
+import { publish } from '../src/publish.js';
 import { SANDBOX_ARCHES, sandbox, sandboxArchOf, sandboxBaseline } from '../src/sandbox.js';
+import { storeClient, storeLogin, STORE_URL } from '../src/store.js';
 import { toolGaps } from '../src/tools.js';
 
 const USAGE = `Usage:
@@ -20,6 +23,7 @@ const USAGE = `Usage:
   volumio-plugin deploy <device> [plugin-dir] [--zip <zip>]
   volumio-plugin logs <device> [--seconds <n>]
   volumio-plugin sandbox <zip> [--json]
+  volumio-plugin publish <gated-dir>... [--version <v>]
 `;
 
 const plural = (n, word) => `${n || 'no'} ${word}${n === 1 ? '' : 's'}`;
@@ -77,6 +81,8 @@ const stdoutClosed = new Promise((resolve) => {
     resolve();
   });
 });
+
+const STORE_ENV = ['VOLUMIO_STORE_API_KEY', 'VOLUMIO_STORE_EMAIL', 'VOLUMIO_STORE_PASSWORD'];
 
 const INIT_REQUIRED = ['id', 'type', 'function', 'title', 'description'];
 
@@ -188,6 +194,20 @@ const commands = {
     const info = upgraded + listed('the install changed', result.changed) + listed('the uninstall left', result.leftAfterUninstall);
     process.stdout.write(values.json ? `${JSON.stringify(result, null, 2)}\n` : print(result) + info);
     return result.findings.some((f) => f.severity === 'error') ? 1 : 0;
+  },
+  async publish(args) {
+    const { values, positionals: dirs } = parse(args, { version: { type: 'string' } });
+    const missing = STORE_ENV.filter((k) => !env[k]);
+    if (!dirs.length || missing.length) {
+      if (missing.length) process.stderr.write(`Missing ${missing.join(', ')}\n`);
+      return usage();
+    }
+    const token = await storeLogin({ apiKey: env.VOLUMIO_STORE_API_KEY, email: env.VOLUMIO_STORE_EMAIL, password: env.VOLUMIO_STORE_PASSWORD });
+    const store = storeClient({ token, url: env.VOLUMIO_STORE_URL || STORE_URL });
+    const result = await publish({ dirs, store, expectVersion: values.version, sleep, uuid: randomUUID, today: new Date() });
+    process.stdout.write(`✔ ${result.id} ${result.version} published to beta: ${result.published.join(', ')}\n`);
+    if (result.hidden) process.stdout.write(`Hidden until a Volumio moderator verifies ${result.id}.\n`);
+    return 0;
   },
   // --sandbox: only the architectures that have a G4/G5 sandbox.
   arch(args) {
