@@ -13,7 +13,7 @@ import { SANDBOX_ARCHES, sandbox, sandboxArchOf, sandboxBaseline } from '../src/
 import { toolGaps } from '../src/tools.js';
 
 const USAGE = `Usage:
-  volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> [--author <name>] [--skip-install]
+  volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> [--author <name>] [--template <name>] [--skip-install]
   volumio-plugin check [plugin-dir ...] [--built] [--json]
   volumio-plugin package [plugin-dir] [--out <dir>] [--report-only] [--prepare <stage> | --from <stage>]
   volumio-plugin arch [plugin-dir] [--sandbox]
@@ -82,7 +82,7 @@ const INIT_REQUIRED = ['id', 'type', 'function', 'title', 'description'];
 
 const commands = {
   init(args) {
-    const options = Object.fromEntries([...INIT_REQUIRED, 'author'].map((k) => [k, { type: 'string' }]));
+    const options = Object.fromEntries([...INIT_REQUIRED, 'author', 'template'].map((k) => [k, { type: 'string' }]));
     const { values, positionals: [dir] } = parse(args, { ...options, 'skip-install': { type: 'boolean' } });
     const missing = INIT_REQUIRED.filter((k) => !values[k]);
     if (!dir || missing.length) {

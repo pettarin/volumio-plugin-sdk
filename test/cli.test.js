@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +18,20 @@ test('--help, -h and help print the usage and succeed', () => {
     assert.match(run.stdout, /^Usage:/, args.join(' '));
   }
   assert.equal(cli(['nonsense']).status, 2);
+});
+
+test('init --template picks the template over the one --type gives, and refuses one that does not exist', () => {
+  const base = mkdtempSync(join(tmpdir(), 'cli-test-'));
+  const init = (dir, extra) => cli(['init', join(base, dir), '--id', 'my_radio', '--type', 'music_service', '--function', FUNCTION,
+    '--title', 'My radio', '--description', 'Plays my radio', '--skip-install', ...extra]);
+  assert.equal(init('typed', []).status, 0);
+  assert.ok(existsSync(join(base, 'typed', 'catalog.json')));
+  assert.equal(init('generic', ['--template', 'generic']).status, 0);
+  assert.ok(!existsSync(join(base, 'generic', 'catalog.json')));
+  const unknown = init('unknown', ['--template', 'nope']);
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /Unknown template "nope"/);
+  assert.ok(!existsSync(join(base, 'unknown')));
 });
 
 test('check says how many errors and warnings it found, and which tools did not run here', () => {
