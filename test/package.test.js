@@ -274,6 +274,26 @@ test('package --report-only reports gate errors without failing, but a build tha
   assert.match(failed.stderr, /npm run build failed/);
 });
 
+test('package --arch builds for a declared architecture other than this machine, and refuses one the plugin does not declare', () => {
+  const out = mkdtempSync(join(tmpdir(), 'vpk-out-'));
+  const cli = (dir, arch) => spawnSync(process.execPath, [new URL('../bin/volumio-plugin.js', import.meta.url).pathname, 'package', dir, '--out', out, '--arch', arch],
+    { encoding: 'utf8', env: { ...process.env, SOURCE_DATE_EPOCH: '1700000000' } });
+  const src = plugin({ 'bin/armhf/tool': elf(40), 'bin/amd64/tool': elf(62) });
+
+  for (const arch of ['armhf', 'amd64']) {
+    const built = cli(src, arch);
+    assert.equal(built.status, 0, built.stderr);
+    const zip = join(out, `example_plugin-1.2.3-${arch}.zip`);
+    assert.match(built.stdout, new RegExp(`${zip}\\n`));
+    const list = spawnSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).stdout.trim().split('\n');
+    assert.deepEqual(list.filter((f) => f.startsWith('bin/')), [`bin/${arch}/tool`]);
+  }
+
+  const undeclared = cli(plugin({ 'volumio-plugin.json': { ...manifest, arch: ['armhf'] } }), 'amd64');
+  assert.equal(undeclared.status, 1);
+  assert.match(undeclared.stderr, /^The plugin declares armhf, not amd64\n/);
+});
+
 test('seal runs no code of the plugin and writes nothing outside the stage', () => {
   const src = plugin({ 'package.json': { name: 'example_plugin', version: '1.2.3', main: 'index.js', scripts: { build: 'touch built-by-plugin' } } });
   // A stage as a hostile build could leave it: package.json a link to a file outside.
