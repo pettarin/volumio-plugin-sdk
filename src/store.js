@@ -15,9 +15,13 @@ export async function storeLogin({ apiKey, email, password, fetch = globalThis.f
   });
   if (!signIn.ok) throw fail('POST', '/accounts:signInWithPassword', signIn.status);
   const { idToken } = await signIn.json();
+  if (typeof idToken !== 'string' || !idToken) throw new Error('store login: no id token');
   const custom = await fetch(`${CUSTOM_TOKEN_URL}?idToken=${encodeURIComponent(idToken)}`);
   if (!custom.ok) throw fail('GET', '/api/v1/getCustomToken', custom.status);
-  return custom.text();
+  const body = (await custom.text()).trim();
+  const token = body.length > 1 && body.startsWith('"') && body.endsWith('"') ? body.slice(1, -1) : body;
+  if (!token || token.startsWith('Error:')) throw new Error('store login: no custom token');
+  return token;
 }
 
 export function storeClient({ token, url = STORE_URL, fetch = globalThis.fetch }) {

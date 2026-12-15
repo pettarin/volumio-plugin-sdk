@@ -127,9 +127,8 @@ const main = async () => {
     return;
   }
   const body = commentBody(result.reason);
-  const comment = result.pr !== undefined && !(await alreadyCommented(result.pr, body)) ? body : '';
+  const comment = result.pr !== undefined && !result.isDraft && !(await alreadyCommented(result.pr, body)) ? body : '';
   output({ merge: 'false', pr: result.pr, folder: '', version: '', comment });
-  process.stdout.write(`${result.reason}\n`);
 };
 
 main().catch((e) => {

@@ -37,6 +37,7 @@ const stored = (versions, verified = true) => ({
   name: 'my_radio',
   verified,
   versions: versions.map(([version, arches]) => ({ version, channel: 'beta', variants: arches.map((a) => ({ variant: `volumio/bookworm/${a}`, fileName: 'x.zip' })) })),
+  variants: [...new Set(versions.flatMap(([, arches]) => arches.map((a) => `volumio/bookworm/${a}`)))],
 });
 
 const fakeStore = (responses) => {
@@ -97,6 +98,7 @@ test('storeRecord has the submit fields and no undefined value', () => {
   assert.equal(record.updated, '5-1-2027');
   assert.equal(record.category, 'music_service');
   assert.equal(record.prettyName, 'My radio');
+  assert.equal(record.icon, 'fa-headphones');
   assert.equal(record.details, 'Plays my radio');
   assert.equal(record.license, 'ISC');
   assert.deepEqual(record.screenshots, [{ image: '', thumb: '' }]);
@@ -164,12 +166,30 @@ test('publish still fills a missing arch of a version the store lists, even when
   assert.deepEqual((await publish({ dirs, ...deps(store) })).published, ['amd64']);
 });
 
-test('publish through the CLI refuses a bad artifact or a superseded version before signing in', () => {
-  const env = { PATH: process.env.PATH, VOLUMIO_STORE_API_KEY: 'k', VOLUMIO_STORE_EMAIL: 'e', VOLUMIO_STORE_PASSWORD: 'p', VOLUMIO_STORE_URL: 'http://127.0.0.1:1' };
-  const bad = spawnSync(process.execPath, [CLI, 'publish', gated({ errors: 1 })], { encoding: 'utf8', env });
+const STORE_ENV = { PATH: process.env.PATH, VOLUMIO_STORE_API_KEY: 'k', VOLUMIO_STORE_EMAIL: 'e', VOLUMIO_STORE_PASSWORD: 'p', VOLUMIO_STORE_URL: 'http://127.0.0.1:1' };
+
+test('publish through the CLI refuses a bad artifact before signing in', () => {
+  const bad = spawnSync(process.execPath, [CLI, 'publish', gated({ errors: 1 })], { encoding: 'utf8', env: STORE_ENV });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /gate error/);
-  const superseded = spawnSync(process.execPath, [CLI, 'publish', gated(), '--version', '9.9.9'], { encoding: 'utf8', env });
-  assert.equal(superseded.status, 1);
-  assert.match(superseded.stderr, /superseded: built 1\.0\.0, expected 9\.9\.9/);
+});
+
+test('a superseded build through the CLI is not a failure: it says so on stdout, exits 0 and does not sign in', () => {
+  const superseded = spawnSync(process.execPath, [CLI, 'publish', gated(), '--version', '9.9.9'], { encoding: 'utf8', env: STORE_ENV });
+  assert.equal(superseded.status, 0);
+  assert.equal(superseded.stdout, 'Superseded: built 1.0.0, expected 9.9.9. Nothing published.\n');
+  assert.equal(superseded.stderr, '');
+});
+
+test('publish refuses a version the store has on another channel, before any upload', async () => {
+  const plugin = { ...stored([['1.0.0', ['armhf']]]), versions: [{ version: '1.0.0', channel: 'stable', variants: [] }] };
+  const store = fakeStore([plugin]);
+  await assert.rejects(publish({ dirs: [gated()], ...deps(store) }), { message: 'my_radio 1.0.0 is on the stable channel in the store' });
+  assert.deepEqual(store.calls, ['get']);
+});
+
+test('publish counts an arch only when the plugin lists it too, and gives up when it never does', async () => {
+  const store = fakeStore([null, { ...stored([['1.0.0', ['armhf']]]), variants: [] }]);
+  await assert.rejects(publish({ dirs: [gated()], ...deps(store) }), /armhf did not appear in the store/);
+  assert.equal(store.calls.filter((c) => c === 'get').length, 31);
 });

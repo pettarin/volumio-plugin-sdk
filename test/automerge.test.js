@@ -34,9 +34,13 @@ test('decide refuses when no pull request has the head sha', () => {
   assert.deepEqual(decide(facts({ prs: [] })), { merge: false, reason: 'No single open pull request for this commit.' });
 });
 
-test('decide refuses a draft pull request', () => {
+test('decide refuses a draft pull request and marks it a draft, which gets no comment', () => {
   const prs = [{ number: 7, draft: true, user: { login: 'ann' } }];
-  assert.deepEqual(decide(facts({ prs })), { merge: false, pr: 7, reason: 'No single open pull request for this commit.' });
+  assert.deepEqual(decide(facts({ prs })), { merge: false, pr: 7, reason: 'The pull request is a draft.', isDraft: true });
+});
+
+test('decide does not mark a refused pull request that is not a draft', () => {
+  assert.equal(decide(facts({ commitLogins: [], permission: 'none' })).isDraft, undefined);
 });
 
 const TWO_FOLDERS = 'The pull request changes more than one plugin folder, or files outside a plugin folder.';
@@ -208,4 +212,21 @@ test('decide refuses a folder name with unsafe characters', () => {
 test('decide refuses an architecture with unsafe characters', () => {
   const head = { id: 'radio', version: '1.1.0', arches: ['arm hf'], missing: [] };
   refused({ head, artifacts: ['radio-arm hf'] }, 'The CI did not build radio for arm hf.');
+});
+
+test('decide treats a folder as new only when folderOnMaster is false', () => {
+  refused({ folderOnMaster: undefined, master: null, storePlugin: null }, 'The plugin in radio on master cannot be read; a maintainer must merge.');
+  refused({ folderOnMaster: undefined, commitLogins: [], permission: 'none' }, 'ann has no merged commit in radio and no write access.');
+});
+
+test('decide refuses an architecture that is not a string', () => {
+  refused({ head: { id: 'radio', version: '1.1.0', arches: [['amd64']], missing: [] }, artifacts: ['radio-amd64'] }, 'The CI did not build radio for amd64.');
+  refused({ head: { id: 'radio', version: '1.1.0', arches: [64], missing: [] }, artifacts: ['radio-64'] }, 'The CI did not build radio for 64.');
+});
+
+test('decide refuses a version that is valid only once semver cleans it', () => {
+  for (const version of ['v1.1.0', ' 1.1.0', '1.1.0\n']) {
+    const head = { id: 'radio', version, arches: ['armhf', 'amd64'], missing: [] };
+    refused({ head }, `Version ${version} is not a valid version.`);
+  }
 });

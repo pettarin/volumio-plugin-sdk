@@ -95,3 +95,23 @@ test('a failing post throws a fixed message', async () => {
     return true;
   });
 });
+
+test('storeLogin refuses a sign-in answer without an id token', async () => {
+  const { fetch, calls } = fakeFetch({ [SIGN_IN]: { body: {} } });
+  await assert.rejects(storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch }), { message: 'store login: no id token' });
+  assert.equal(calls.length, 1);
+});
+
+test('storeLogin refuses an empty custom token or an error body sent with HTTP 200', async () => {
+  for (const body of ['', '  \n', '""', 'Error: could not handle the request']) {
+    const { fetch } = fakeFetch({ [SIGN_IN]: { body: { idToken: 'ID' } }, [CUSTOM_TOKEN]: { body } });
+    await assert.rejects(storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch }), { message: 'store login: no custom token' });
+  }
+});
+
+test('storeLogin trims the custom token and strips one pair of double quotes', async () => {
+  for (const [body, token] of [['"TOKEN"', 'TOKEN'], ['  TOKEN\n', 'TOKEN']]) {
+    const { fetch } = fakeFetch({ [SIGN_IN]: { body: { idToken: 'ID' } }, [CUSTOM_TOKEN]: { body } });
+    assert.equal(await storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch }), token);
+  }
+});

@@ -213,7 +213,14 @@ const commands = {
       upload: async (zip, fileName) => (await connect()).upload(zip, fileName),
       post: async (record) => (await connect()).post(record),
     };
-    const result = await publish({ dirs, store, expectVersion: values.version, sleep, uuid: randomUUID, today: new Date() });
+    let result;
+    try {
+      result = await publish({ dirs, store, expectVersion: values.version, sleep, uuid: randomUUID, today: new Date() });
+    } catch (e) {
+      if (!e?.superseded) throw e;
+      process.stdout.write(`Superseded: built ${e.superseded.built}, expected ${e.superseded.expected}. Nothing published.\n`);
+      return 0;
+    }
     process.stdout.write(`✔ ${result.id} ${result.version} published to beta: ${result.published.join(', ')}\n`);
     if (result.hidden) process.stdout.write(`Hidden until a Volumio moderator verifies ${result.id}.\n`);
     return 0;

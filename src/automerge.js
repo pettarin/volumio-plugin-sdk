@@ -57,7 +57,7 @@ const refuse = (pr, reason) => ({ merge: false, pr, reason });
 const notBuilt = (folder, head, artifacts) => {
   const built = (arch) => {
     const name = `${folder}-${arch}`;
-    return SAFE_ARCH.test(arch) && artifacts.includes(name) && !BUILD_SUFFIXES.some((suffix) => name.endsWith(suffix));
+    return typeof arch === 'string' && SAFE_ARCH.test(arch) && artifacts.includes(name) && !BUILD_SUFFIXES.some((suffix) => name.endsWith(suffix));
   };
   return head.arches.length === 0 || !head.arches.every(built)
     ? `The CI did not build ${folder} for ${head.arches.filter((arch) => !built(arch)).join(', ') || '(none)'}.`
@@ -65,13 +65,13 @@ const notBuilt = (folder, head, artifacts) => {
 };
 
 const idReason = ({ head, master, folderOnMaster, idTaken, storePlugin }) => {
-  if (!folderOnMaster) return idTaken || storePlugin !== null ? `The plugin id ${head.id} is already used.` : null;
+  if (folderOnMaster === false) return idTaken || storePlugin !== null ? `The plugin id ${head.id} is already used.` : null;
   return head.id === master.id ? null : `The plugin id changed from ${master.id} to ${head.id}.`;
 };
 
 const versionReason = ({ head, master, storePlugin }) => {
   const version = head.version;
-  if (!semver.valid(version)) return `Version ${version} is not a valid version.`;
+  if (semver.valid(version) !== version) return `Version ${version} is not a valid version.`;
   if (master !== null && !(semver.valid(master.version) && semver.gt(version, master.version))) {
     return `Version ${version} is not greater than ${master.version}.`;
   }
@@ -83,18 +83,17 @@ const versionReason = ({ head, master, storePlugin }) => {
 
 export function decide(facts) {
   const { prs, files, changedFiles, head, master, folderOnMaster, artifacts, author, commitLogins, permission, store } = facts;
-  if (prs.length !== 1 || prs[0].draft) {
-    return { merge: false, ...(prs.length === 1 ? { pr: prs[0].number } : {}), reason: 'No single open pull request for this commit.' };
-  }
+  if (prs.length === 1 && prs[0].draft) return { merge: false, pr: prs[0].number, reason: 'The pull request is a draft.', isDraft: true };
+  if (prs.length !== 1) return { merge: false, reason: 'No single open pull request for this commit.' };
   const pr = prs[0].number;
   const folder = oneFolder(files);
   const isListComplete = changedFiles === files.length && files.length < MAX_LISTED_FILES;
   if (!isListComplete || folder === null || !SAFE_FOLDER.test(folder) || !head) return refuse(pr, 'The pull request changes more than one plugin folder, or files outside a plugin folder.');
-  if (folderOnMaster && master === null) return refuse(pr, `The plugin in ${folder} on master cannot be read; a maintainer must merge.`);
+  if (folderOnMaster !== false && master === null) return refuse(pr, `The plugin in ${folder} on master cannot be read; a maintainer must merge.`);
   const unbuilt = notBuilt(folder, head, artifacts);
   if (unbuilt) return refuse(pr, unbuilt);
   if (head.missing.length > 0) return refuse(pr, `package.json lacks ${head.missing.join(', ')}.`);
-  if (folderOnMaster && !commitLogins.includes(author) && !WRITE_ACCESS.includes(permission)) {
+  if (folderOnMaster !== false && !commitLogins.includes(author) && !WRITE_ACCESS.includes(permission)) {
     return refuse(pr, `${author} has no merged commit in ${folder} and no write access.`);
   }
   if (store === 'error') return refuse(pr, 'The store did not answer; a maintainer can merge by hand.');

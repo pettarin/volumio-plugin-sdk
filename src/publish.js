@@ -49,7 +49,7 @@ export function storeRecord(pkg, { arch, fileName, repository, today }) {
     category: info.plugin_type,
     name: pkg.name,
     prettyName: info.prettyName,
-    icon: info.icon ?? '',
+    icon: info.icon || 'fa-headphones',
     description: pkg.description,
     license: pkg.license ?? 'ISC',
     author: pkg.author ?? '',
@@ -75,11 +75,13 @@ export function missingArches(plugin, version, arches) {
 
 export async function publish({ dirs, store, expectVersion, sleep, uuid, today }) {
   const { id, version, arches, pkg } = readGated(dirs);
-  if (expectVersion && expectVersion !== version) throw new Error(`superseded: built ${version}, expected ${expectVersion}`);
+  if (expectVersion && expectVersion !== version) throw Object.assign(new Error(`superseded: built ${version}, expected ${expectVersion}`), { superseded: { built: version, expected: expectVersion } });
   let plugin = await store.getPlugin(id);
   const listed = (plugin?.versions ?? []).map((v) => v.version);
   const newest = listed.reduce((top, v) => (top === undefined || semver.gt(v, top) ? v : top), undefined);
   if (newest && !listed.includes(version) && semver.gt(newest, version)) throw new Error(`${id} ${version} is older than ${newest} in the store`);
+  const listedVersion = plugin?.versions?.find((v) => v.version === version);
+  if (listedVersion && listedVersion.channel !== 'beta') throw new Error(`${id} ${version} is on the ${listedVersion.channel} channel in the store`);
   const missing = missingArches(plugin, version, arches.map((a) => a.arch));
   if (!missing.length) throw new Error(`${id} ${version} is already in the store`);
   for (const arch of missing) {
@@ -91,7 +93,7 @@ export async function publish({ dirs, store, expectVersion, sleep, uuid, today }
       if (attempt === POLL_ATTEMPTS) throw new Error(`${arch} did not appear in the store`);
       if (attempt) await sleep(POLL_INTERVAL_MS);
       plugin = await store.getPlugin(id);
-      if (!missingArches(plugin, version, [arch]).length) break;
+      if (!missingArches(plugin, version, [arch]).length && (plugin.variants ?? []).includes(`volumio/bookworm/${arch}`)) break;
     }
   }
   return { id, version, published: missing, hidden: plugin?.verified !== true };
