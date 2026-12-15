@@ -1,0 +1,7 @@
+[Unit]
+Description={{title}}
+
+[Service]
+User=volumio
+ExecStart=/bin/sh /data/plugins/{{type}}/{{id}}/service/run.sh /data/configuration/{{type}}/{{id}}/message
+Restart=on-failure
