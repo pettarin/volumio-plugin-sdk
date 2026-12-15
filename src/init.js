@@ -6,8 +6,8 @@ import { validateManifest } from './manifest.js';
 import { files } from './package.js';
 
 const TEMPLATES = new URL('../templates/', import.meta.url);
-// generic, plus a template per plugin type that needs its own code, copied over generic.
-export const TEMPLATE_NAMES = ['generic', 'music_service'];
+// generic, plus templates copied over it: one per plugin type that needs its own code, and service, for any type.
+export const TEMPLATE_NAMES = ['generic', 'music_service', 'service'];
 
 // "my_radio" -> "MyRadio", "80s_radio" -> "Plugin80sRadio": the class name in index.js.
 const classNameOf = (id) => {

@@ -1,0 +1,17 @@
+{
+  "id": "{{id}}",
+  "version": "0.1.0",
+  "type": "{{type}}",
+  "function": "{{function}}",
+  "title": "{{title}}",
+  "description": "{{description}}",
+  "icon": "fa-puzzle-piece",
+  "engines": { "volumio": ">=4.0.0 <5.0.0", "api": "1" },
+  "arch": ["armhf", "amd64"],
+  "permissions": ["ui:toast"],
+  "system": {
+    "services": ["{{id}}.service"],
+    "writes": ["/etc/systemd/system/{{id}}.service"]
+  },
+  "license": "MIT"
+}
