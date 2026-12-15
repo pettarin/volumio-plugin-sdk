@@ -35,3 +35,19 @@ test('lists the plugin folders a change touches, or every plugin folder', () => 
   assert.deepEqual(JSON.parse(changed(repo, 'all').stdout), ['added', 'edited', 'moved', 'untouched']);
   assert.equal(changed(repo, base).status, 2);
 });
+
+test('lists a folder that has only volumio-plugin.json', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'sources-'));
+  git(repo, 'init', '-q', '-b', 'master');
+  write(repo, 'README.md');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'base');
+  const base = git(repo, 'rev-parse', 'HEAD');
+
+  write(repo, 'sdk/volumio-plugin.json');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'head');
+
+  assert.deepEqual(JSON.parse(changed(repo, base, 'HEAD').stdout), ['sdk']);
+  assert.deepEqual(JSON.parse(changed(repo, 'all').stdout), ['sdk']);
+});
