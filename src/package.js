@@ -7,7 +7,7 @@ import { binariesOf, check, load } from './check.js';
 import { runAudit } from './audit.js';
 import { licenceFindings } from './licence.js';
 import { toPackageJson } from './packageJson.js';
-import { NOT_SHIPPED } from './ships.js';
+import { NOT_SHIPPED, excluded, excludedOf } from './ships.js';
 import { severityFor } from './severity.js';
 
 // The machine the SDK runs on. An arm64 Mac is a host, never a target: no Volumio image runs arm64.
@@ -219,7 +219,8 @@ const zip = (stage, target, epoch) => {
  */
 export function preparePackage(src, stage, { out, arch }) {
   // An out folder inside the plugin would ship the packages built before.
-  const ships = (p) => !NOT_SHIPPED.has(relative(src, p).split('/')[0]) && resolve(p) !== resolve(out);
+  const exclude = excludedOf(src);
+  const ships = (p) => !NOT_SHIPPED.has(relative(src, p).split('/')[0]) && !excluded(relative(src, p), exclude) && resolve(p) !== resolve(out);
   cpSync(src, stage, { recursive: true, filter: ships });
   installDependencies(stage, load(stage).pkg ?? {});
   fetchBinaries(src, stage, targetOf(load(src).manifest?.arch ?? [], arch));

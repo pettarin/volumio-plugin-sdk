@@ -69,6 +69,13 @@ test('accepts the hardware a plugin needs, from a closed list', () => {
   assert.deepEqual(paths(validateManifest({ ...draft(), hardware: ['laser'] })), ['/hardware/0']);
 });
 
+test('accepts paths left out of the package, inside the plugin folder, never its manifests', () => {
+  assert.deepEqual(validateManifest({ ...draft(), exclude: ['docs', 'screenshots/main.png', 'design/'] }), []);
+  for (const bad of ['/etc', '../x', 'a/../../b', 'shots/*.png', 'volumio-plugin.json', 'package.json', '']) {
+    assert.deepEqual(paths(validateManifest({ ...draft(), exclude: [bad] })), ['/exclude/0'], bad);
+  }
+});
+
 test('accepts every systemd unit type in system.services', () => {
   const system = { ...draft().system, services: ['data.mount', 'watch.path', 'x.timer', 'y.socket', 'z.service', 'w.target'] };
   assert.deepEqual(validateManifest({ ...draft(), system }), []);
