@@ -85,6 +85,7 @@ test('apt-get install of the packages declared in system.apt passes', () => {
   assert.deepEqual(run('apt-get install -y libfoo && apt install bar'), []);
   assert.deepEqual(run('apt-get install "libfoo" \'bar\' >/dev/null 2>&1\napt-get install libfoo > /tmp/log\nbash -c "apt-get install libfoo"'), []);
   assert.deepEqual(run('apt-get --option Dpkg::Options::=--force-confold -t bookworm install libfoo'), []);
+  assert.deepEqual(run('apt install --yes --quiet 2 --no-install-recommends libfoo bar\napt-get -q 1 install libfoo\napt-get -yq 2 install bar'), []);
 });
 
 test('apt-get install of anything else names what is missing', () => {

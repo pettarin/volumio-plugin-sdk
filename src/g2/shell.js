@@ -64,13 +64,14 @@ const APT_NAME = /^[a-z0-9][a-z0-9+.-]+$/;
 // Options that take the next word as their value, and redirections whose target may be the next word.
 const WITH_VALUE = /^(-[oct]|--(option|config-file|target-release|default-release)|\d*[<>]+&?)$/;
 const REDIRECT = /^\d*[<>]/;
+const LEVEL = /^(-[a-zA-Z]*q|--quiet)$/;
 
 /** The operands of one apt command: its subcommand, then what it acts on. */
 const aptOperands = (args) => {
   const words = args.trim().split(/\s+/).filter(Boolean);
   const operands = [];
   for (let i = 0; i < words.length; i++) {
-    if (WITH_VALUE.test(words[i])) i++;
+    if (WITH_VALUE.test(words[i]) || (LEVEL.test(words[i]) && /^\d+$/.test(words[i + 1] ?? ''))) i++;
     else if (!words[i].startsWith('-') && !REDIRECT.test(words[i])) operands.push(words[i]);
   }
   return operands;
