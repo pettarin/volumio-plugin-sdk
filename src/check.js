@@ -56,8 +56,13 @@ const schemaFindings = (manifest, todo) =>
     .filter((e) => !(e.path === '/id' && PUBLISHED_IDS.has(manifest.id)))
     .map((e) => finding('G1.schema', `${e.path.slice(1) || 'manifest'} ${e.message}`, SCHEMA_FIXES[e.path], e.path));
 
-const ruleFindings = ({ manifest }) => {
+const ruleFindings = ({ manifest, pkg }) => {
   const findings = [];
+  const author = typeof pkg.author === 'string' ? pkg.author : pkg.author?.name;
+  if (!author?.trim()) findings.push(finding('G1.author', 'package.json has no author: the store shows none', 'Add "author": "<your name>" to package.json'));
+  if (typeof manifest.changelog !== 'string' || !manifest.changelog.trim()) {
+    findings.push(finding('G1.changelog', 'the plugin has no changelog: the store shows none for this version', 'Write what changed in this version in "changelog" in volumio-plugin.json (volumio_info.changelog in a plugin with only package.json)'));
+  }
   const range = manifest.engines?.volumio;
   if (typeof range === 'string' && semver.validRange(range) === null) {
     findings.push(finding('G1.engines', `engines.volumio "${range}" is not a semver range`, 'Use a range such as ">=4.0.0 <5.0.0"'));

@@ -71,4 +71,4 @@ npx --package=@volumio/plugin-sdk volumio-plugin logs <device> --seconds 30
 - Before you add a dependency: prefer what Node and Volumio already provide.
 - Before you remove or weaken a test.
 
-The manifest takes no other fields: the schema rejects them. Raise `version` (semver) for each release.
+The manifest takes no other fields: the schema rejects them. For each release, raise `version` (semver) and write what changed in `changelog`. The store shows both, and `author` from `package.json`.

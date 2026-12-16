@@ -2,6 +2,8 @@
 
 // Rules that can be wrong, or only inform.
 const WARNING = new Set([
+  'G1.author',
+  'G1.changelog',
   'G2.secret.generic-api-key',
   'G2.audit.unavailable',
   'G2.licence.copyleft',

@@ -36,10 +36,11 @@ const manifest = {
   arch: ['armhf', 'amd64'],
   permissions: [],
   license: 'MIT',
+  changelog: 'First release',
 };
 const plugin = (extra = {}) => tree({
   'volumio-plugin.json': manifest,
-  'package.json': { name: 'example_plugin', version: '1.2.3', main: 'index.js' },
+  'package.json': { name: 'example_plugin', version: '1.2.3', main: 'index.js', author: 'Ann' },
   'index.js': 'module.exports = function () {};',
   'README.md': '# Example',
   LICENSE: 'MIT',
