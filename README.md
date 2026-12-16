@@ -92,7 +92,7 @@ A plugin repository builds its release with the reusable workflow:
 ```yaml
 jobs:
   build:
-    uses: volumio/volumio-plugin-sdk/.github/workflows/build.yml@v0.4.4
+    uses: volumio/volumio-plugin-sdk/.github/workflows/build.yml@v0.4.5
     with:
       path: .   # plugin folder inside the repository
 ```
