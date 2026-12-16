@@ -19,7 +19,7 @@ Every new plugin carries instructions for coding agents, so that someone who doe
 
 `AGENTS.md` stays the same across plugin APIs. `VOLUMIO_API.md` is the one file that changes with the API: a test fails when the schema's `engines.api` and the file's title disagree.
 
-The developer edits only `volumio-plugin.json`: `package` writes `name`, `version`, `description`, `license`, `engines.volumio` and `volumio_info` into the `package.json` that ships, which is what Volumio reads today. The `aampp` permission sets `volumio_info.has_alsa_contribution`, without which Volumio leaves the plugin's ALSA snippet out of the chain. `engines.api` is `"1"`, the plugin API Volumio runs. Here a v1 plugin has only a `package.json` and a v2 plugin has a `volumio-plugin.json`: both run on that same API.
+The developer edits only `volumio-plugin.json`: `package` writes `name`, `version`, `description`, `license`, `engines.volumio` and `volumio_info` into the `package.json` that ships, which is what Volumio reads today. The `aampp` permission sets `volumio_info.has_alsa_contribution`, without which Volumio leaves the plugin's ALSA snippet out of the chain. `function` is written to `volumio_info.function`, for Volumio to start one plugin per function. `engines.api` is `"1"`, the plugin API Volumio runs. Here a v1 plugin has only a `package.json` and a v2 plugin has a `volumio-plugin.json`: both run on that same API.
 
 ## Checks
 
@@ -32,7 +32,6 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | Rule | Checks |
 | --- | --- |
 | `G1.schema` | The manifest against `schema/manifest.schema.json` |
-| `G1.function` | `function` is in `registry/functions.json`, the registry moderators curate. A function outside it is a warning |
 | `G1.engines` | `engines.volumio` is a semver range |
 | `G1.file.readme` | A README exists |
 | `G1.package-json` | The source `package.json` sets none of the fields `package` generates from the manifest: `name`, `version`, `description`, `license`, `engines.volumio`, `volumio_info` |
@@ -56,7 +55,7 @@ A plugin already on the device is updated, keeping its settings. Then the device
 
 ## Function registry
 
-`registry/functions.json` lists one entry per function: `id`, `title`, the `plugin` Volumio recommends, and the `duplicates`, the other plugins that cover the same function. `plugin: null` means Volumio has not picked one yet. The recommended plugin can be one that ships in every Volumio image and is not in the store. Duplicates stay in the store.
+`registry/functions.json` lists the functions Volumio knows, so that a plugin that does the same as another uses the same id. A new function needs no entry: write its id in the manifest. Each entry has `id`, `title`, the `plugin` Volumio recommends, and the `duplicates`, the other plugins that cover the same function. `plugin: null` means Volumio has not picked one yet. The recommended plugin can be one that ships in every Volumio image and is not in the store. Duplicates stay in the store.
 
 ## G2: static checks
 

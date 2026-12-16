@@ -48,7 +48,7 @@ const plugin = (extra = {}) => tree({
   '.git/HEAD': 'ref',
   ...extra,
 });
-const options = (out) => ({ out, arch: 'amd64', epoch: 1700000000, functions: ['radio-paradise'], meta: { commit: 'abc' } });
+const options = (out) => ({ out, arch: 'amd64', epoch: 1700000000, meta: { commit: 'abc' } });
 
 test('maps Node architectures to Volumio ones', () => {
   assert.deepEqual(['arm', 'x64', 'arm64'].map(archOf), ['armhf', 'amd64', 'arm64']);
@@ -186,7 +186,7 @@ test('the paths the manifest excludes do not ship, and neither check nor package
   const list = spawnSync('unzip', ['-Z1', result.zip], { encoding: 'utf8' }).stdout.trim().split('\n');
   assert.deepEqual(list.filter((f) => /^(docs|shots|design)/.test(f)), ['docsx/kept.md', 'shots/keep.png']);
   assert.deepEqual(result.provenance.gates.findings.filter((f) => f.rule.startsWith('G2')), []);
-  assert.deepEqual(check(src, { functions: ['radio-paradise'] }).findings.filter((f) => f.rule.startsWith('G2')), []);
+  assert.deepEqual(check(src).findings.filter((f) => f.rule.startsWith('G2')), []);
 });
 
 test('package outside a git checkout dates the zip now and says it is not reproducible', () => {
@@ -322,7 +322,7 @@ test('check and package report the same findings, apart from the rules each one 
     plugin({ 'lib/key.js': "module.exports = 'AKIAABCDEFGHIJKLMNOP';\n", 'test/fixture.sh': 'npm install x\n' }),
   ];
   for (const src of sources) {
-    const checked = check(src, { functions: ['radio-paradise'] });
+    const checked = check(src);
     const built = packagePlugin(src, options(mkdtempSync(join(tmpdir(), 'vpk-out-')))).provenance.gates.findings;
     const runsOnly = (rules) => (f) => rules.some((r) => f.rule === r || f.rule.startsWith(`${r}.`));
     const fromCheck = checked.findings.filter((f) => !runsOnly(SOURCE_ONLY)(f)).map(key).sort();
@@ -376,7 +376,7 @@ test('prepare downloads each listed binary with a url for the target to its path
 });
 
 test('system.binaries takes a relative path, a sha256 per architecture and an https url', () => {
-  const findings = (binaries) => check(withBinaries(binaries), { functions: ['radio-paradise'] }).findings.filter((f) => f.rule === 'G1.schema').map((f) => f.path);
+  const findings = (binaries) => check(withBinaries(binaries)).findings.filter((f) => f.rule === 'G1.schema').map((f) => f.path);
   assert.deepEqual(findings([{ path: 'bin/tool', url: { amd64: 'https://e.example/t' }, sha256: { amd64: 'a'.repeat(64) } }]), []);
   assert.deepEqual(findings([{ path: '/usr/bin/tool', sha256: { amd64: 'a'.repeat(64) } }]), ['/system/binaries/0/path']);
   assert.deepEqual(findings([{ path: '../tool', sha256: { amd64: 'a'.repeat(64) } }]), ['/system/binaries/0/path']);
