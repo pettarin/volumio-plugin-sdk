@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initPlugin } from '../src/init.js';
 import { check } from '../src/check.js';
+import { packagePlugin } from '../src/package.js';
 import { toPackageJson } from '../src/packageJson.js';
 
 const FUNCTION = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8'))[0].id;
@@ -45,6 +46,44 @@ for (const [type, own] of [['music_service', true], ['system_controller', false]
   });
 }
 
+test('a new plugin from the service template passes every check, and installs, starts and settles its own unit', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, { ...options, type: 'system_controller', template: 'service' });
+  assert.deepEqual(check(dir).findings, []);
+  assert.deepEqual(json(dir, 'volumio-plugin.json').system, { services: ['my_radio.service'], writes: ['/etc/systemd/system/my_radio.service'] });
+  assert.equal(json(dir, 'UIConfig.json').sections[0].onSave.endpoint, 'system_controller/my_radio');
+  const unit = readFileSync(join(dir, 'service/plugin.service'), 'utf8');
+  assert.match(unit, /^ExecStart=\/bin\/sh \/data\/plugins\/system_controller\/my_radio\/service\/run\.sh \/data\/configuration\/system_controller\/my_radio\/message$/m);
+  assert.match(unit, /^User=volumio$/m);
+  assert.doesNotMatch(unit, /^(Before|After|Wants|Requires)=/m);
+  assert.match(readFileSync(join(dir, 'install.sh'), 'utf8'), /cp \/data\/plugins\/system_controller\/my_radio\/service\/plugin\.service \/etc\/systemd\/system\/my_radio\.service\nsystemctl daemon-reload\n/);
+  assert.match(readFileSync(join(dir, 'uninstall.sh'), 'utf8'), /rm -f \/etc\/systemd\/system\/my_radio\.service\nsystemctl daemon-reload\n/);
+  assert.match(readFileSync(join(dir, 'index.js'), 'utf8'), /execFile\('sudo', \['-n', 'systemctl', verb, UNIT\]/);
+});
+
+test("a new plugin from the service template passes its own tests, and package builds it with nothing to report", (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, { ...options, type: 'system_controller', template: 'service' });
+  assert.equal(spawnSync('npm', ['install', '--no-audit', '--no-fund'], { cwd: dir }).status, 0);
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  const result = spawnSync('npm', ['test'], { cwd: dir, encoding: 'utf8', env });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const built = packagePlugin(dir, { out: join(dir, '..', 'out'), arch: 'armhf', epoch: 1700000000 });
+  assert.deepEqual(built.provenance.gates, { errors: 0, warnings: 0, findings: [] });
+  const list = spawnSync('unzip', ['-Z1', built.zip], { encoding: 'utf8' }).stdout.trim().split('\n');
+  for (const file of ['service/plugin.service', 'service/run.sh', 'install.sh', 'uninstall.sh']) assert.ok(list.includes(file), file);
+});
+
+test('the service template is for any type: --type alone still gives generic or music_service', (t) => {
+  const generic = tmp(t);
+  initPlugin(generic, { ...options, type: 'system_controller' });
+  assert.ok(!existsSync(join(generic, 'service')));
+  const music = tmp(t);
+  initPlugin(music, options);
+  assert.ok(existsSync(join(music, 'catalog.json')));
+  assert.ok(!existsSync(join(music, 'service')));
+});
+
 // The template's own manifest may differ from generic's only in what the plugin does.
 test("music_service's manifest is generic's with more permissions", () => {
   const manifest = (template) => JSON.parse(readFileSync(new URL(`../templates/${template}/volumio-plugin.json`, import.meta.url), 'utf8'));
@@ -54,9 +93,18 @@ test("music_service's manifest is generic's with more permissions", () => {
   assert.deepEqual(permissions, [...base, 'browse-source', 'playback']);
 });
 
+test("service's manifest is generic's with the unit it installs", () => {
+  const manifest = (template) => JSON.parse(readFileSync(new URL(`../templates/${template}/volumio-plugin.json`, import.meta.url), 'utf8'));
+  const { system, ...rest } = manifest('service');
+  assert.deepEqual(rest, manifest('generic'));
+  assert.deepEqual(system, { services: ['{{id}}.service'], writes: ['/etc/systemd/system/{{id}}.service'] });
+});
+
 test('init leaves no placeholder unfilled', (t) => {
-  const dir = tmp(t);
-  for (const file of initPlugin(dir, options)) assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /\{\{\w+\}\}/, file);
+  for (const template of ['music_service', 'service']) {
+    const dir = tmp(t);
+    for (const file of initPlugin(dir, { ...options, template })) assert.doesNotMatch(readFileSync(join(dir, file), 'utf8'), /\{\{\w+\}\}/, `${template} ${file}`);
+  }
 });
 
 // VOLUMIO_API.md is the one file that changes with the plugin API: a new api in the schema needs a new one.
@@ -74,11 +122,11 @@ test('bad values and a folder in use write nothing', (t) => {
   assert.throws(() => initPlugin(dir, options), /not empty/);
 });
 
-test('a function outside the registry is written, and check warns about it', (t) => {
+test('a function outside the registry is written, and check has nothing to say about it', (t) => {
   const dir = tmp(t);
   initPlugin(dir, { ...options, function: 'm2o-radio' });
   assert.equal(json(dir, 'volumio-plugin.json').function, 'm2o-radio');
-  assert.deepEqual(check(dir).findings.map((f) => `${f.severity} ${f.rule}`), ['warning G1.function']);
+  assert.deepEqual(check(dir).findings, []);
 });
 
 test('an id starting with a digit still gives a valid class name', (t) => {
@@ -109,9 +157,9 @@ test('a source with volumio-plugin.json may not set what package generates', (t)
 });
 
 test("a new plugin takes only v-conf from Volumio, by its literal path, and ships no copy of it (GPL-3.0)", (t) => {
-  for (const type of ['music_service', 'system_controller']) {
+  for (const [type, template] of [['music_service'], ['system_controller'], ['system_controller', 'service']]) {
     const dir = tmp(t);
-    initPlugin(dir, { ...options, type });
+    initPlugin(dir, { ...options, type, template });
     const paths = readFileSync(join(dir, 'index.js'), 'utf8').match(/['"`]\/volumio\/[^'"`]*['"`]/g);
     assert.deepEqual(paths, ["'/volumio/node_modules/v-conf'"], type);
     assert.equal(json(dir, 'package.json').dependencies['v-conf'], undefined, type);

@@ -33,7 +33,7 @@ const config = (sourceType, rules, settings) => ({
   settings,
 });
 
-const verify = (code, file, rules = { g2: rule }, settings = {}) => {
+export const verify = (code, file, rules = { g2: rule }, settings = {}) => {
   const first = extname(file) === '.mjs' ? 'module' : 'commonjs';
   const messages = linter.verify(code, config(first, rules, settings), { filename: file });
   // A .js file may still be an ES module; try again before calling it broken.

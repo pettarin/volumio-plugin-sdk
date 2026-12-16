@@ -51,6 +51,17 @@
       "uniqueItems": true,
       "items": { "enum": ["audio", "board", "display", "gpio", "i2c", "ir", "spi", "uart", "usb"] }
     },
+    "exclude": {
+      "description": "Paths in the plugin folder that do not ship, such as the screenshots of the README: a folder leaves out all it holds. The build does not see them either",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$))[^*?\\[\\]]+$",
+        "not": { "enum": ["volumio-plugin.json", "package.json"] }
+      }
+    },
     "permissions": {
       "type": "array",
       "uniqueItems": true,

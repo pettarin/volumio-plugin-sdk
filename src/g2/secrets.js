@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scanned, scannedFiles } from '../ships.js';
+import { excludedOf, scanned, scannedFiles } from '../ships.js';
 import { severityFor } from '../severity.js';
 
 // Credentials with a recognisable shape. Anything shipped in a plugin is public, whatever the repository's visibility.
@@ -48,7 +48,8 @@ const gitleaksFindings = (dir) => {
   const work = mkdtempSync(join(tmpdir(), 'g2gl-'));
   try {
     const copy = join(work, 'plugin');
-    cpSync(dir, copy, { recursive: true, filter: (p) => p === dir || (scanned(relative(dir, p)) && basename(p) !== '.gitleaksignore') });
+    const exclude = excludedOf(dir);
+    cpSync(dir, copy, { recursive: true, filter: (p) => p === dir || (scanned(relative(dir, p), exclude) && basename(p) !== '.gitleaksignore') });
     const report = join(work, 'report.json');
     const run = spawnSync('gitleaks', ['dir', copy, '--config', GITLEAKS_CONFIG, '--gitleaks-ignore-path', work,
       '--ignore-gitleaks-allow', '--redact', '--no-banner', '--max-target-megabytes', '10', '--exit-code', '0',

@@ -7,7 +7,7 @@ import { binariesOf, check, load } from './check.js';
 import { runAudit } from './audit.js';
 import { licenceFindings } from './licence.js';
 import { toPackageJson } from './packageJson.js';
-import { NOT_SHIPPED } from './ships.js';
+import { NOT_SHIPPED, excluded, excludedOf } from './ships.js';
 import { severityFor } from './severity.js';
 
 // The machine the SDK runs on. An arm64 Mac is a host, never a target: no Volumio image runs arm64.
@@ -219,7 +219,8 @@ const zip = (stage, target, epoch) => {
  */
 export function preparePackage(src, stage, { out, arch }) {
   // An out folder inside the plugin would ship the packages built before.
-  const ships = (p) => !NOT_SHIPPED.has(relative(src, p).split('/')[0]) && resolve(p) !== resolve(out);
+  const exclude = excludedOf(src);
+  const ships = (p) => !NOT_SHIPPED.has(relative(src, p).split('/')[0]) && !excluded(relative(src, p), exclude) && resolve(p) !== resolve(out);
   cpSync(src, stage, { recursive: true, filter: ships });
   installDependencies(stage, load(stage).pkg ?? {});
   fetchBinaries(src, stage, targetOf(load(src).manifest?.arch ?? [], arch));
@@ -230,10 +231,9 @@ export function preparePackage(src, stage, { out, arch }) {
  * and the provenance next to it. Runs no code of the plugin.
  * @param {string} src plugin source folder, as committed
  * @param {string} stage the built plugin
- * @param {{ out: string, arch?: string, epoch: number, meta?: Record<string, unknown>,
- *   functions?: string[] }} options
+ * @param {{ out: string, arch?: string, epoch: number, meta?: Record<string, unknown> }} options
  */
-export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions }) {
+export function sealPackage(src, stage, { out, arch, epoch, meta = {} }) {
   const pkgFile = join(stage, 'package.json');
   const source = load(src);
   // On a machine the plugin does not declare, such as an arm64 Mac, build for one it does:
@@ -247,7 +247,7 @@ export function sealPackage(src, stage, { out, arch, epoch, meta = {}, functions
     writeFileSync(pkgFile, `${JSON.stringify(toPackageJson(built.manifest, built.pkg), null, 2)}\n`);
   }
   const dropped = dropOtherArches(stage, target);
-  const gates = check(stage, { built: true, functions });
+  const gates = check(stage, { built: true });
   // The build can add dependencies: decide on the manifest that ships.
   const shipped = existsSync(pkgFile) ? JSON.parse(readFileSync(pkgFile, 'utf8')) : {};
   const dependencies = hasProdDeps(shipped) ? [...runAudit(stage), ...licenceFindings(stage)] : [];

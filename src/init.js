@@ -6,8 +6,8 @@ import { validateManifest } from './manifest.js';
 import { files } from './package.js';
 
 const TEMPLATES = new URL('../templates/', import.meta.url);
-// generic, plus a template per plugin type that needs its own code, copied over generic.
-export const TEMPLATE_NAMES = ['generic', 'music_service'];
+// generic, plus templates copied over it: one per plugin type that needs its own code, and service, for any type.
+export const TEMPLATE_NAMES = ['generic', 'music_service', 'service'];
 
 // "my_radio" -> "MyRadio", "80s_radio" -> "Plugin80sRadio": the class name in index.js.
 const classNameOf = (id) => {
@@ -43,7 +43,7 @@ export function initPlugin(dir, { id, type, function: fn, title, description, au
   // npm drops .gitignore from published packages, so the template keeps it without the dot.
   renameSync(join(dir, 'gitignore'), join(dir, '.gitignore'));
   const written = files(dir);
-  for (const file of written) {
+  for (const file of written.filter((f) => !f.endsWith('.png'))) {
     const path = join(dir, file);
     writeFileSync(path, fill(readFileSync(path, 'utf8'), values, file.endsWith('.json')));
   }

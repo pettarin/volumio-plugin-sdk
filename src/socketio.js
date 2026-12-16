@@ -1,5 +1,7 @@
 // A socket.io v2 client (engine.io protocol 3), the protocol Volumio's backend speaks, on the
-// WebSocket built into Node 22. Events only: no acks, no binary packets, no reconnection.
+// WebSocket built into Node 22, or the ws package's on Node 20. Events only: no acks, no binary packets, no reconnection.
+
+import NodeWebSocket from 'ws';
 
 const CONNECT_TIMEOUT_MS = 10000;
 
@@ -9,8 +11,7 @@ const CONNECT_TIMEOUT_MS = 10000;
  * @returns {Promise<{ on: Function, off: Function, emit: Function, close: Function }>}
  */
 export function connect(host, { timeout = CONNECT_TIMEOUT_MS } = {}) {
-  if (typeof WebSocket !== 'function') return Promise.reject(new Error('Talking to a device needs Node 22 or later'));
-  const ws = new WebSocket(`ws://${host}/socket.io/?EIO=3&transport=websocket`);
+  const ws = new (typeof WebSocket === 'function' ? WebSocket : NodeWebSocket)(`ws://${host}/socket.io/?EIO=3&transport=websocket`);
   const listeners = new Map();
   const fire = (event, data) => [...(listeners.get(event) ?? [])].forEach((listener) => listener(data));
   let ping;
@@ -43,7 +44,11 @@ export function connect(host, { timeout = CONNECT_TIMEOUT_MS } = {}) {
 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => fail(unreachable(host, `no answer within ${timeout / 1000}s`)), timeout);
+    // Once: close() on a connection that is failing reports an error again, which would call fail() again.
+    let failed = false;
     const fail = (error) => {
+      if (failed) return;
+      failed = true;
       clearTimeout(timer);
       ws.close();
       reject(error);

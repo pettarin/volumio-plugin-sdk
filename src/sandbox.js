@@ -3,7 +3,7 @@
 // and starts it. Then cuts the network while it runs, stops it and starts it again with the network
 // still cut, for g5(); then uninstalls it, for g4Uninstall(). It checks that the plugin works; what
 // the install changed and what the uninstall left are listed, not judged (#86).
-// Needs Docker, and Node 22 for the socket to the backend.
+// Needs Docker.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { load } from './check.js';
 import { install, installedPlugin, pluginLog, startWithLog, stopPlugin, uninstallPlugin } from './deploy.js';
 import { changeList, g4Uninstall, parseDiff } from './g4.js';
-import { g5 } from './g5.js';
+import { g5, LIMITS, pendingNote } from './g5.js';
 import { packagePlugin } from './package.js';
 import { connect } from './socketio.js';
 
@@ -49,6 +49,7 @@ const POLL_MS = 1000;
 const SETTLE_MS = 5000;
 const SETTLE_MAX_MS = 2 * 60000;
 const LOG_LINES = 15;
+const MASKED = ['bluetooth.service', 'bluealsa.service'];
 
 export const TIMEOUTS = {
   // systemd up and the backend answering: seconds natively, minutes under emulation.
@@ -119,6 +120,8 @@ const pluginProcess = (unitsBefore) => ({ unit }) => unit === 'volumio.service' 
 const systemdValue = (name, property) => run(['exec', name, 'systemctl', 'show', 'volumio', '-p', property, '--value']).stdout.trim();
 // How many times the backend restarted, plus one when it is down now.
 const restartsOf = (name) => Number(systemdValue(name, 'NRestarts') || 0) + (systemdValue(name, 'ActiveState') === 'active' ? 0 : 1);
+export const pendingJobs = (text) => lines(text).map((l) => l.trim().split(/\s+/)).filter(([job, , type]) => /^\d+$/.test(job) && type).map(([, unit, type]) => `${unit} ${type}`);
+const jobsOf = (name) => pendingJobs(run(['exec', name, 'systemctl', 'list-jobs', '--no-legend', '--no-pager']).stdout ?? '');
 
 // The network cut, set from the watcher, which shares the sandbox's network: new connections out,
 // DNS included, are dropped, as on a network that is gone; the socket to the backend, already
@@ -137,6 +140,7 @@ async function boot(image, platform, name, timeouts) {
     // Fine in CI, where the VM is thrown away, and for your own plugin on your computer.
     docker('run', '-d', '-t', '--name', name, '--hostname', HOSTNAME, '--platform', platform, '--privileged', '--cgroupns=host',
       '-v', '/sys/fs/cgroup:/sys/fs/cgroup:rw', '--tmpfs', '/run', '--tmpfs', '/run/lock',
+      ...MASKED.flatMap((unit) => ['-v', `/dev/null:/etc/systemd/system/${unit}:ro`]),
       '-p', '127.0.0.1::3000', image, '/sbin/init');
     docker('run', '-d', '--name', watcher, '--net', `container:${name}`, '--cap-add', 'NET_ADMIN',
       WATCHER_IMAGE, 'sh', '-c', 'apk add -q --no-cache iptables && exec sleep infinity');
@@ -182,11 +186,13 @@ async function faultRun(socket, name, box, plugin, { running, unitsBefore }, res
       await sleep(timeouts.offline);
       const began = Date.now();
       const stopSeconds = await stopPlugin(socket, plugin, timeouts.stop).then(() => Math.round((Date.now() - began) / 1000), () => undefined);
+      const stopJobs = stopSeconds === undefined || stopSeconds > LIMITS.stop ? jobsOf(name) : undefined;
       await sleep(timeouts.leftover);
       const before = running.map((p) => p.args);
       const leftovers = processesOf(name).filter(pluginProcess(unitsBefore)).map((p) => p.args).filter((args) => !before.includes(args));
       const startedOffline = await startWithLog(socket, plugin, { restart: false, timeouts }).then((r) => r.started);
-      return { restarts: restarts(), stopSeconds, leftovers, startedOffline };
+      const offlineJobs = startedOffline ? undefined : jobsOf(name);
+      return { restarts: restarts(), stopSeconds, leftovers, startedOffline, jobs: { stop: stopJobs, offline: offlineJobs } };
     } finally {
       box.restore();
     }
@@ -224,13 +230,15 @@ async function observe(zip, plugin, { arch, image = sandboxImage(arch), timeouts
         .then(() => undefined, (e) => e.message);
       if (installError) return { ...observation(name, before), installError, started: false, log: '' };
       const running = processesOf(name);
+      const beforeStart = jobsOf(name);
       const { started, seconds: startSeconds, log } = await startWithLog(socket, plugin, { restart: Boolean((await installedPlugin(socket, plugin))?.active), timeouts });
       if (started) await sleep(timeouts.settle);
       // What the install changed, before G5's faults.
       const observed = observation(name, before);
       const faults = started
-        ? { ...await faultRun(socket, name, box, plugin, { running, unitsBefore: before.units }, restartsAtStart, timeouts), startSeconds }
-        : { restarts: restartsOf(name) - restartsAtStart, leftovers: [], started: false };
+        ? await faultRun(socket, name, box, plugin, { running, unitsBefore: before.units }, restartsAtStart, timeouts)
+          .then((f) => ({ ...f, startSeconds, jobs: { ...f.jobs, beforeStart } }))
+        : { restarts: restartsOf(name) - restartsAtStart, leftovers: [], started: false, jobs: { beforeStart, start: jobsOf(name) } };
       const uninstalled = await uninstallRun(socket, name, plugin, before, timeouts);
       return { ...observed, faults, started, log, uninstalled };
     } finally {
@@ -285,7 +293,7 @@ function findingsOf(manifest, { faults, installError, started, log, uninstalled 
     ...(installError ? [{ rule: 'G4.install', severity: 'error', message: `Volumio could not install it\n${tail(installError)}`, fix: 'Run install.sh on a device and read its output' }] : []),
     ...(!installError && !started ? [{
       rule: 'G4.start', severity: hardware.length ? 'warning' : 'error',
-      message: `it did not start in the sandbox within ${timeouts.start / 1000} s\n${tail(pluginLog(log, manifest.id).text)}`,
+      message: `it did not start in the sandbox within ${timeouts.start / 1000} s${pendingNote(faults?.jobs?.start, faults?.jobs?.beforeStart)}\n${tail(pluginLog(log, manifest.id).text)}`,
       fix: hardware.length
         ? `The sandbox has none of the hardware it declares (${hardware.join(', ')}): G7 decides on real devices`
         : 'Run volumio-plugin deploy on a device and read the log; if the plugin needs hardware, declare it in hardware',

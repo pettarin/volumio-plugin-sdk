@@ -2,7 +2,6 @@
 
 // Rules that can be wrong, or only inform.
 const WARNING = new Set([
-  'G1.function',
   'G2.secret.generic-api-key',
   'G2.audit.unavailable',
   'G2.licence.copyleft',
@@ -18,6 +17,9 @@ const GRACE = new Set([
   'G1.file.license',
   'G1.file.i18n',
   'G1.main',
+  'G1.browse-icon',
+  'G1.name-setting',
+  'G2.js.system-name',
   'G2.js.shell',
   'G2.js.sync-exec',
   'G2.js.console-log',

@@ -61,6 +61,7 @@ Through `this.commandRouter`. The calls a plugin needs most often:
 | --- | --- |
 | `pushToastMessage(type, title, message)` | Shows a notification: `success`, `info`, `warning` or `error` |
 | `sharedVars.get('language_code')` | The user's language, as `en` |
+| `sharedVars.get('system.name')`, `sharedVars.registerCallback('system.name', callback)` | The player name the user set in System settings, as they wrote it (`Motivo`, not the hostname `motivo`); the callback gets the new name each time the user changes it |
 | `pluginManager.getConfigurationFile(context, name)` | Where a configuration file lives |
 | `i18nJson(languageFile, englishFile, jsonFile)` | A kew promise of `jsonFile` with its `TRANSLATE.` keys translated |
 | `executeOnPlugin(type, id, method, data)` | Calls a method of another plugin; `undefined` when it is not installed |
@@ -72,6 +73,7 @@ Through `this.commandRouter`. The calls a plugin needs most often:
 | `rebuildALSAConfiguration()` | A plugin with the `aampp` permission has Volumio rebuild the ALSA chain after it rewrites its snippet. A kew promise |
 | `sharedVars.registerCallback('alsa.outputdevice', callback)` | Calls `callback` each time the user picks another output device |
 | `volumioGetState()` | What the player plays now, returned at once (not a promise): `status` (`play`, `pause` or `stop`), `title`, `artist`, `album`, `albumart`, `uri`, `service`, `seek` in milliseconds, `duration` in seconds, `volume` |
+| `volumiosetvolume(volume)` | Sets Volumio's volume, 0 to 100, or `'mute'`/`'unmute'`: what a plugin calls when its app changes the volume |
 | `addCallback('volumioPushState', callback)` | Calls `callback` with the new state, as `volumioGetState()` returns it, each time it changes. A callback cannot be removed: register it once, in `onVolumioStart`, and ignore it while the plugin is stopped |
 
 Never assign to a `commandRouter` method, and never `require` Volumio's own code (`/volumio/app/...`). The one module a plugin takes from Volumio is `v-conf`, by that literal path.
@@ -100,7 +102,7 @@ A plugin that processes the audio, such as an equalizer, a DSP or a meter, adds 
 
 ### Browse
 
-- `onStart` adds `{ name, uri, plugin_type: 'music_service', plugin_name: '<id>' }` with `volumioAddToBrowseSources`; `onStop` removes it by `name`.
+- `onStart` adds `{ name, uri, plugin_type: 'music_service', plugin_name: '<id>', albumart: '/albumart?sourceicon=music_service/<id>/icon.png' }` with `volumioAddToBrowseSources`; `onStop` removes it by `name`. `albumart` is the source's icon, a file of the plugin: a 512×512 PNG of the logo in white on a transparent background.
 - Every URI the plugin hands out starts with `music_service/<id>`. Volumio sends a Browse request to the first source whose `uri` starts the requested URI, after its own: favourites, playlists, search, `artists://`, `albums://`, `genres://`, upnp, radio. A root that is only the id can lose its pages to them.
 - `handleBrowseUri(uri)` resolves `{ navigation: { prev: { uri }, lists: [{ title, availableListViews: ['list', 'grid'], items }] } }`. An item: `{ service: '<id>', type, title, artist, album, albumart or icon, uri }`; `type` `folder` opens with another `handleBrowseUri`, `song` plays. An unknown URI rejects.
 

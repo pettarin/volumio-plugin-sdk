@@ -8,7 +8,7 @@ The Volumio plugin manifest (`volumio-plugin.json`), its JSON Schema, and the `v
 npx --package=@volumio/plugin-sdk volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text>
 ```
 
-`init` writes a plugin that runs on today's Volumio and passes every check: `volumio-plugin.json`, `index.js` (the lifecycle methods Volumio calls, each returning a kew promise), a settings page (`UIConfig.json`, `config.json`, `i18n/`), `install.sh`, tests against a fake Volumio (`npm test`), README and LICENSE (MIT). A `music_service` plugin also gets Browse, play and search: `catalog.json` holds placeholder tracks for the developer to replace with their service, `explodeUri` hands each stream URL to MPD, which then handles pause, stop and seek. Its settings page sets the name shown in Browse, and it declares the `browse-source` and `playback` permissions. Then `init` runs `npm install`, which writes the `package-lock.json` the build needs (`--skip-install` to leave it out).
+`init` writes a plugin that runs on today's Volumio and passes every check: `volumio-plugin.json`, `index.js` (the lifecycle methods Volumio calls, each returning a kew promise), a settings page (`UIConfig.json`, `config.json`, `i18n/`), `install.sh`, tests against a fake Volumio (`npm test`), README and LICENSE (MIT). A `music_service` plugin also gets Browse, play and search: `catalog.json` holds placeholder tracks for the developer to replace with their service, `explodeUri` hands each stream URL to MPD, which then handles pause, stop and seek. Its settings page sets the name shown in Browse, and it declares the `browse-source` and `playback` permissions. `--template <name>` picks another template than the one the type gives: `generic`, `music_service`, or `service`, for a plugin of any type whose long-running program is a systemd unit. `service` ships the unit and the script it runs, which `install.sh` copies into systemd and `uninstall.sh` removes; the plugin starts and stops the unit with `sudo -n systemctl` and restarts it when its settings are saved, and the program reads the setting from a file the plugin writes. Then `init` runs `npm install`, which writes the `package-lock.json` the build needs (`--skip-install` to leave it out).
 
 ### Coding agents
 
@@ -19,7 +19,7 @@ Every new plugin carries instructions for coding agents, so that someone who doe
 
 `AGENTS.md` stays the same across plugin APIs. `VOLUMIO_API.md` is the one file that changes with the API: a test fails when the schema's `engines.api` and the file's title disagree.
 
-The developer edits only `volumio-plugin.json`: `package` writes `name`, `version`, `description`, `license`, `engines.volumio` and `volumio_info` into the `package.json` that ships, which is what Volumio reads today. The `aampp` permission sets `volumio_info.has_alsa_contribution`, without which Volumio leaves the plugin's ALSA snippet out of the chain. `engines.api` is `"1"`, the plugin API Volumio runs. Here a v1 plugin has only a `package.json` and a v2 plugin has a `volumio-plugin.json`: both run on that same API.
+The developer edits only `volumio-plugin.json`: `package` writes `name`, `version`, `description`, `license`, `engines.volumio` and `volumio_info` into the `package.json` that ships, which is what Volumio reads today. The `aampp` permission sets `volumio_info.has_alsa_contribution`, without which Volumio leaves the plugin's ALSA snippet out of the chain. `function` is written to `volumio_info.function`, for Volumio to start one plugin per function. `engines.api` is `"1"`, the plugin API Volumio runs. Here a v1 plugin has only a `package.json` and a v2 plugin has a `volumio-plugin.json`: both run on that same API.
 
 ## Checks
 
@@ -32,7 +32,6 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | Rule | Checks |
 | --- | --- |
 | `G1.schema` | The manifest against `schema/manifest.schema.json` |
-| `G1.function` | `function` is in `registry/functions.json`, the registry moderators curate. A function outside it is a warning |
 | `G1.engines` | `engines.volumio` is a semver range |
 | `G1.file.readme` | A README exists |
 | `G1.package-json` | The source `package.json` sets none of the fields `package` generates from the manifest: `name`, `version`, `description`, `license`, `engines.volumio`, `volumio_info` |
@@ -40,23 +39,25 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | `G1.manifest-fields` | The plugin has a `volumio-plugin.json` |
 | `G1.main` (`--built`) | `package.json` `main` is `index.js`, as the crypter needs |
 | `G1.file.i18n` (`--built`) | `i18n/strings_en.json` exists |
+| `G1.browse-icon` | Each Browse source has `albumart: '/albumart?sourceicon=<type>/<id>/<file>'`, and that file is a 512×512 PNG of the logo in white on a transparent background |
+| `G1.name-setting` | `UIConfig.json` has no setting for the player name: the plugin uses the name set in System settings |
 
 `src/severity.js` is the one table of how strict each rule is. A rule the published plugins break today is a warning for every plugin until Volumio opens the gate on it, by removing it from that table. A secret and a manifest that breaks the schema are errors from the start; the hyphen in the id of `gpio-buttons` and `volumio-stream-watchdog`, published before the id pattern, stays valid.
 
 ## Deploy to a device
 
 ```bash
-npx --package=@volumio/plugin-sdk volumio-plugin deploy <device> [plugin-dir] [--zip <zip>]
+npx --package=@volumio/plugin-sdk volumio-plugin deploy <device> [plugin-dir] [--arch <arch> | --zip <zip>]
 npx --package=@volumio/plugin-sdk volumio-plugin logs <device> [--seconds <n>]
 ```
 
-`deploy` installs a plugin on a Volumio of the local network and starts it, as the web UI would: no SSH. It builds the package as `package` does (a plugin with native modules is built for the device with `scripts/build.sh` and passed with `--zip`), serves it from this machine at an unguessable URL on the interface that reaches the device, and asks the device to install it from there. The device's live log is on while the plugin starts. `deploy` prints the lines that name the plugin and every warning and error with its stack, and says how many other lines it left out; when the plugin did not start, it prints the whole log and exits 1. A device it cannot reach gets a hint: the same network, and the IP address rather than a `.local` name.
+`deploy` installs a plugin on a Volumio of the local network and starts it, as the web UI would: no SSH. It builds the package as `package` does, for `--arch` when the device's architecture is not this machine's (a plugin with native modules is built for the device with `scripts/build.sh` and passed with `--zip`), serves it from this machine at an unguessable URL on the interface that reaches the device, and asks the device to install it from there. The device's live log is on while the plugin starts. `deploy` prints the lines that name the plugin and every warning and error with its stack, and says how many other lines it left out; when the plugin did not start, it prints the whole log and exits 1. A device it cannot reach gets a hint: the same network, and the IP address rather than a `.local` name.
 
-A plugin already on the device is updated, keeping its settings. Then the device reboots: Volumio keeps running the code of a plugin it loaded once until its backend restarts, through updates and even an uninstall. `logs` prints the device's log as it is written, until Ctrl-C or `--seconds`. Both need Node 22 or later, for its built-in WebSocket; the rest of the CLI runs on Node 20.
+A plugin already on the device is updated, keeping its settings. Then the device reboots: Volumio keeps running the code of a plugin it loaded once until its backend restarts, through updates and even an uninstall. `logs` prints the device's log as it is written, until Ctrl-C or `--seconds`.
 
 ## Function registry
 
-`registry/functions.json` lists one entry per function: `id`, `title`, the `plugin` Volumio recommends, and the `duplicates`, the other plugins that cover the same function. `plugin: null` means Volumio has not picked one yet. The recommended plugin can be one that ships in every Volumio image and is not in the store. Duplicates stay in the store: ranking below the recommended plugin never deprecates one. A plugin moves to Deprecated only for cause, as [Duplicates and Deprecated](https://developers.volumio.com/plugins/concepts/pull-request-to-store#duplicates-and-deprecated) explains, and its users are then shown the recommended plugin.
+`registry/functions.json` lists the functions Volumio knows, so that a plugin that does the same as another uses the same id. A new function needs no entry: write its id in the manifest. Each entry has `id`, `title`, the `plugin` Volumio recommends, and the `duplicates`, the other plugins that cover the same function. `plugin: null` means Volumio has not picked one yet. The recommended plugin can be one that ships in every Volumio image and is not in the store. Duplicates stay in the store.
 
 ## G2: static checks
 
@@ -68,6 +69,7 @@ A plugin already on the device is updated, keeping its settings. Then the device
 | `G2.js.shell` | No `exec`, taken the same way, and no `shell: true`: commands only as an argument list |
 | `G2.js.dynamic-import` | No `import()` of `child_process`: the gate could not see which function runs. The module is followed through `require` (a string or a template literal with nothing in it), copies of its name, and the property of an object it is kept on (`this.cp`) |
 | `G2.js.process-exit`, `G2.js.global-handler` | No `process.exit` and no process-wide `uncaughtException`/`unhandledRejection` handlers, except in an executable the backend does not load: a file with a shebang that is not `main` and that `main` does not require, directly or not |
+| `G2.js.system-name` | A plugin that reads the player name (`sharedVars.get('system.name')`, `playerName`) also follows a rename with `sharedVars.registerCallback('system.name', ...)` |
 | `G2.js.volumio-require` | No `require`, `import` or `import()` of a path under `/volumio/` (a string or a template literal the gate can read), except exactly `/volumio/node_modules/v-conf` |
 | `G2.js.async-method` | No `async` method that Volumio calls (lifecycle, `getUIConfig`, `getConf`, `setConf`, music service methods) on the controller `main` exports: it must return a kew promise. The controller is found through `module.exports = X`, `exports.default = X` or `export default`, one require away at most (`index.js` requiring `./dist/...`); a controller the gate cannot resolve gives no finding |
 | `G2.js.command-router-override` | No replacing `commandRouter` methods |
@@ -90,7 +92,7 @@ A plugin repository builds its release with the reusable workflow:
 ```yaml
 jobs:
   build:
-    uses: volumio/volumio-plugin-sdk/.github/workflows/build.yml@v0.4.3
+    uses: volumio/volumio-plugin-sdk/.github/workflows/build.yml@v0.4.5
     with:
       path: .   # plugin folder inside the repository
 ```
@@ -111,9 +113,9 @@ A repository with one plugin per top-level folder, like `volumio-plugins-sources
 npx --package=@volumio/plugin-sdk volumio-plugin publish <gated-dir>... [--version <v>]
 ```
 
-`volumio-plugin package` copies the plugin without `.git`, `.github`, `.gitignore`, `node_modules`, test folders, the out folder and the files `init` writes for the developer's coding agent (`AGENTS.md`, `CLAUDE.md`, `VOLUMIO_API.md`), installs the production dependencies (after `npm run build` when the plugin has one), downloads each `system.binaries` entry that has a `url` for the target architecture to its `path` (after the build, so the build cannot replace it), leaves out the plugin's ELF files built for another architecture (outside `node_modules`, where G3 judges), runs G1 `--built` and G2 on the result, and writes:
+`volumio-plugin package` copies the plugin without `.git`, `.github`, `.gitignore`, `node_modules`, test folders, the out folder, the files `init` writes for the developer's coding agent (`AGENTS.md`, `CLAUDE.md`, `VOLUMIO_API.md`) and the paths the manifest lists in `exclude` (G2 does not read them either, nor does the build), installs the production dependencies (after `npm run build` when the plugin has one), downloads each `system.binaries` entry that has a `url` for the target architecture to its `path` (after the build, so the build cannot replace it), leaves out the plugin's ELF files built for another architecture than this machine or `--arch`, which must be one the plugin declares (outside `node_modules`, where G3 judges), runs G1 `--built` and G2 on the result, and writes:
 
-- `<id>-<version>-<arch>.zip`: for this machine's architecture, or for the first one the manifest declares when it does not declare this one, as on an arm64 Mac (G3 still stops a native module built for this machine); files at the root, sorted, one mtime (the commit time, or `SOURCE_DATE_EPOCH`), so the same commit gives the same bytes. Outside a git checkout the zip is dated now, and `package` warns that it is not reproducible
+- `<id>-<version>-<arch>.zip`: for `--arch`, else for this machine's architecture, or for the first one the manifest declares when it does not declare this one, as on an arm64 Mac (G3 still stops a native module built for this machine); files at the root, sorted, one mtime (the commit time, or `SOURCE_DATE_EPOCH`), so the same commit gives the same bytes. Outside a git checkout the zip is dated now, and `package` warns that it is not reproducible
 - `<zip>.sha256`
 - `<id>-<version>-<arch>.provenance.json`: source repository and commit, workflow run, SDK version, every file outside `node_modules` that is not text with its sha256 (and its architecture for an ELF file), the ELF files left out with their architecture (`dropped`), every gate finding. The reusable workflow adds the G4/G5 findings to `gates`, counts them in `gates.errors` and `gates.warnings`, and sets `gates.sandbox` to `{ "volumio": "<release>" }`, or to `null` for an architecture without a sandbox
 

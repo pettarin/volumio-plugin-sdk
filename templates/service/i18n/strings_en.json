@@ -1,0 +1,8 @@
+{
+  "PLUGIN_NAME": "{{title}}",
+  "SETTINGS": "Settings",
+  "SAVE": "Save",
+  "MESSAGE": "Message",
+  "MESSAGE_DOC": "Written to the journal by the service each time it starts",
+  "SAVED": "Settings saved, service restarted"
+}

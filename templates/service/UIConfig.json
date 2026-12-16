@@ -1,0 +1,23 @@
+{
+  "page": { "label": "TRANSLATE.PLUGIN_NAME" },
+  "sections": [
+    {
+      "id": "settings",
+      "element": "section",
+      "label": "TRANSLATE.SETTINGS",
+      "icon": "fa-cog",
+      "onSave": { "type": "controller", "endpoint": "{{type}}/{{id}}", "method": "saveSettings" },
+      "saveButton": { "label": "TRANSLATE.SAVE", "data": ["message"] },
+      "content": [
+        {
+          "id": "message",
+          "element": "input",
+          "type": "text",
+          "label": "TRANSLATE.MESSAGE",
+          "doc": "TRANSLATE.MESSAGE_DOC",
+          "value": ""
+        }
+      ]
+    }
+  ]
+}
