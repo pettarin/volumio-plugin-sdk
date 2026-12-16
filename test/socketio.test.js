@@ -3,8 +3,6 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { connect } from '../src/socketio.js';
 
-// connect() uses the WebSocket built into Node 22: an older Node has none to connect with.
-const skip = typeof WebSocket !== 'function' && 'this Node has no WebSocket (Node 22 or later has one)';
 // An error thrown from an event listener surfaces a tick after the rejection: wait for it inside the test.
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -56,14 +54,14 @@ test('a connection that fails closes once and rejects, also when close() reports
   }
 });
 
-test('an address where nothing listens is a rejection, not a crash', { skip }, async () => {
+test('an address where nothing listens is a rejection, not a crash', async () => {
   const { host, close } = await listen(() => undefined);
   await close();
   await assert.rejects(connect(host), new RegExp(`^Error: Cannot connect to ${host}: `));
   await settled();
 });
 
-test('a device that hangs up, or answers with something that is not a WebSocket, is a rejection', { skip }, async () => {
+test('a device that hangs up, or answers with something that is not a WebSocket, is a rejection', async () => {
   for (const serve of [(socket) => socket.destroy(), (socket) => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n')]) {
     const { host, close } = await listen(serve);
     try {
@@ -75,7 +73,7 @@ test('a device that hangs up, or answers with something that is not a WebSocket,
   }
 });
 
-test('a device that never answers is a rejection after the timeout', { skip }, async () => {
+test('a device that never answers is a rejection after the timeout', async () => {
   const { host, close } = await listen(() => undefined);
   try {
     await assert.rejects(connect(host, { timeout: 300 }), new RegExp(`^Error: Cannot connect to ${host} \\(no answer within 0\\.3s\\): `));
