@@ -43,7 +43,7 @@ export function initPlugin(dir, { id, type, function: fn, title, description, au
   // npm drops .gitignore from published packages, so the template keeps it without the dot.
   renameSync(join(dir, 'gitignore'), join(dir, '.gitignore'));
   const written = files(dir);
-  for (const file of written) {
+  for (const file of written.filter((f) => !f.endsWith('.png'))) {
     const path = join(dir, file);
     writeFileSync(path, fill(readFileSync(path, 'utf8'), values, file.endsWith('.json')));
   }

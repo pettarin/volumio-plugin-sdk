@@ -57,7 +57,7 @@ module.exports = class {{className}} {
 
   // The plugin's entry in Volumio's Browse page, under the name set in the settings page.
   browseSource() {
-    return { name: this.config.get('browse_name'), uri: ROOT, plugin_type: 'music_service', plugin_name: '{{id}}' };
+    return { name: this.config.get('browse_name'), uri: ROOT, plugin_type: 'music_service', plugin_name: '{{id}}', albumart: '/albumart?sourceicon=music_service/{{id}}/icon.png' };
   }
 
   // Browse: the lists to show for a URI.

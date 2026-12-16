@@ -39,6 +39,8 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | `G1.manifest-fields` | The plugin has a `volumio-plugin.json` |
 | `G1.main` (`--built`) | `package.json` `main` is `index.js`, as the crypter needs |
 | `G1.file.i18n` (`--built`) | `i18n/strings_en.json` exists |
+| `G1.browse-icon` | Each Browse source has `albumart: '/albumart?sourceicon=<type>/<id>/<file>'`, and that file is a 512×512 PNG of the logo in white on a transparent background |
+| `G1.name-setting` | `UIConfig.json` has no setting for the player name: the plugin uses the name set in System settings |
 
 `src/severity.js` is the one table of how strict each rule is. A rule the published plugins break today is a warning for every plugin until Volumio opens the gate on it, by removing it from that table. A secret and a manifest that breaks the schema are errors from the start; the hyphen in the id of `gpio-buttons` and `volumio-stream-watchdog`, published before the id pattern, stays valid.
 
@@ -67,6 +69,7 @@ A plugin already on the device is updated, keeping its settings. Then the device
 | `G2.js.shell` | No `exec`, taken the same way, and no `shell: true`: commands only as an argument list |
 | `G2.js.dynamic-import` | No `import()` of `child_process`: the gate could not see which function runs. The module is followed through `require` (a string or a template literal with nothing in it), copies of its name, and the property of an object it is kept on (`this.cp`) |
 | `G2.js.process-exit`, `G2.js.global-handler` | No `process.exit` and no process-wide `uncaughtException`/`unhandledRejection` handlers, except in an executable the backend does not load: a file with a shebang that is not `main` and that `main` does not require, directly or not |
+| `G2.js.system-name` | A plugin that reads the player name (`sharedVars.get('system.name')`, `playerName`) also follows a rename with `sharedVars.registerCallback('system.name', ...)` |
 | `G2.js.volumio-require` | No `require`, `import` or `import()` of a path under `/volumio/` (a string or a template literal the gate can read), except exactly `/volumio/node_modules/v-conf` |
 | `G2.js.async-method` | No `async` method that Volumio calls (lifecycle, `getUIConfig`, `getConf`, `setConf`, music service methods) on the controller `main` exports: it must return a kew promise. The controller is found through `module.exports = X`, `exports.default = X` or `export default`, one require away at most (`index.js` requiring `./dist/...`); a controller the gate cannot resolve gives no finding |
 | `G2.js.command-router-override` | No replacing `commandRouter` methods |
