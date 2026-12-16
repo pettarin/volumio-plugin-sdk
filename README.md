@@ -52,7 +52,7 @@ npx --package=@volumio/plugin-sdk volumio-plugin logs <device> [--seconds <n>]
 
 `deploy` installs a plugin on a Volumio of the local network and starts it, as the web UI would: no SSH. It builds the package as `package` does, for `--arch` when the device's architecture is not this machine's (a plugin with native modules is built for the device with `scripts/build.sh` and passed with `--zip`), serves it from this machine at an unguessable URL on the interface that reaches the device, and asks the device to install it from there. The device's live log is on while the plugin starts. `deploy` prints the lines that name the plugin and every warning and error with its stack, and says how many other lines it left out; when the plugin did not start, it prints the whole log and exits 1. A device it cannot reach gets a hint: the same network, and the IP address rather than a `.local` name.
 
-A plugin already on the device is updated, keeping its settings. Then the device reboots: Volumio keeps running the code of a plugin it loaded once until its backend restarts, through updates and even an uninstall. `logs` prints the device's log as it is written, until Ctrl-C or `--seconds`. Both need Node 22 or later, for its built-in WebSocket; the rest of the CLI runs on Node 20.
+A plugin already on the device is updated, keeping its settings. Then the device reboots: Volumio keeps running the code of a plugin it loaded once until its backend restarts, through updates and even an uninstall. `logs` prints the device's log as it is written, until Ctrl-C or `--seconds`.
 
 ## Function registry
 

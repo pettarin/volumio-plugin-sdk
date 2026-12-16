@@ -3,7 +3,7 @@
 // and starts it. Then cuts the network while it runs, stops it and starts it again with the network
 // still cut, for g5(); then uninstalls it, for g4Uninstall(). It checks that the plugin works; what
 // the install changed and what the uninstall left are listed, not judged (#86).
-// Needs Docker, and Node 22 for the socket to the backend.
+// Needs Docker.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
