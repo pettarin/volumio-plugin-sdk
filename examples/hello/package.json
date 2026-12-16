@@ -4,6 +4,7 @@
   "description": "Smallest plugin the Volumio build workflow is tested on",
   "main": "index.js",
   "license": "MIT",
+  "author": "Volumio",
   "engines": { "node": ">=20", "volumio": ">=4" },
   "volumio_info": {
     "prettyName": "Hello Volumio",
@@ -12,7 +13,7 @@
     "os": ["bookworm"],
     "architectures": ["armhf", "amd64"],
     "details": "Says hello in the log when it starts",
-    "changelog": ""
+    "changelog": "First release"
   },
   "dependencies": {
     "kew": "^0.7.0"

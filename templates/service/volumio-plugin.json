@@ -13,5 +13,6 @@
     "services": ["{{id}}.service"],
     "writes": ["/etc/systemd/system/{{id}}.service"]
   },
-  "license": "MIT"
+  "license": "MIT",
+  "changelog": "First release"
 }

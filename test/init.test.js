@@ -165,3 +165,14 @@ test("a new plugin takes only v-conf from Volumio, by its literal path, and ship
     assert.equal(json(dir, 'package.json').dependencies['v-conf'], undefined, type);
   }
 });
+
+test('init writes the author into package.json and a changelog into the manifest', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, { ...options, author: 'Ann Example' });
+  assert.equal(json(dir, 'package.json').author, 'Ann Example');
+  assert.equal(json(dir, 'volumio-plugin.json').changelog, 'First release');
+  const other = tmp(t);
+  initPlugin(other, { ...options, template: 'music_service', type: 'music_service' });
+  assert.equal(json(other, 'package.json').author, `The ${options.title} authors`);
+  assert.equal(json(other, 'volumio-plugin.json').changelog, 'First release');
+});

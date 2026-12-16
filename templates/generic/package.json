@@ -1,5 +1,6 @@
 {
   "private": true,
+  "author": "{{author}}",
   "main": "index.js",
   "scripts": {
     "test": "node --test test/*.test.js"
