@@ -9,7 +9,7 @@ test('every rule is an error unless the table says otherwise', () => {
 });
 
 test('a rule that can be wrong, or only informs, is a warning for every plugin', () => {
-  for (const rule of ['G1.function', 'G2.secret.generic-api-key', 'G2.audit.unavailable', 'G2.licence.copyleft', 'G2.licence.unknown', 'G2.licence.no-field']) {
+  for (const rule of ['G2.secret.generic-api-key', 'G2.audit.unavailable', 'G2.licence.copyleft', 'G2.licence.unknown', 'G2.licence.no-field']) {
     assert.equal(severityFor(rule), 'warning', rule);
   }
 });

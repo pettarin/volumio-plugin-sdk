@@ -122,11 +122,11 @@ test('bad values and a folder in use write nothing', (t) => {
   assert.throws(() => initPlugin(dir, options), /not empty/);
 });
 
-test('a function outside the registry is written, and check warns about it', (t) => {
+test('a function outside the registry is written, and check has nothing to say about it', (t) => {
   const dir = tmp(t);
   initPlugin(dir, { ...options, function: 'm2o-radio' });
   assert.equal(json(dir, 'volumio-plugin.json').function, 'm2o-radio');
-  assert.deepEqual(check(dir).findings.map((f) => `${f.severity} ${f.rule}`), ['warning G1.function']);
+  assert.deepEqual(check(dir).findings, []);
 });
 
 test('an id starting with a digit still gives a valid class name', (t) => {
