@@ -5,6 +5,7 @@ import { validateManifest } from './manifest.js';
 import { fromPackageJson, GENERATED } from './packageJson.js';
 import { g2 } from './g2/index.js';
 import { severityFor } from './severity.js';
+import { qualityFindings } from './quality.js';
 
 export const REGISTRY = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8')).map((f) => f.id);
 const DYNAMIC = JSON.parse(readFileSync(new URL('../registry/dynamic-binaries.json', import.meta.url), 'utf8'));
@@ -114,6 +115,7 @@ export function check(dir, { functions = REGISTRY, built = false } = {}) {
     ...ruleFindings(loaded, functions),
     ...(built ? builtFindings(dir, loaded) : generatedFindings(loaded)),
     ...fileFindings(dir),
+    ...qualityFindings(dir),
     ...g2(dir, {
       main: loaded.pkg.main,
       apt: Array.isArray(loaded.manifest.system?.apt) ? loaded.manifest.system.apt : [],
