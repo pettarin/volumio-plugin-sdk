@@ -107,7 +107,7 @@ The sandbox job runs the plugin as root on its runner, so it gets no token and h
 [REPORT_ONLY=true] scripts/build.sh <plugin-dir> <armhf|amd64> [out-dir]
 ```
 
-A repository with one plugin per top-level folder, like `volumio-plugins-sources-bookworm`, builds only the plugins a pull request changes: `scripts/changed-plugins.sh <base> <head>` prints them as a JSON array for a job matrix (`all` prints every plugin folder), and each one calls the workflow with its own `path` and `artifact`.
+A repository with one plugin per top-level folder, like `volumio-plugins-sources-bookworm`, builds only the plugins a pull request changes: `scripts/changed-plugins.sh <base> <head>` prints them as a JSON array for a job matrix (`all` prints every plugin folder). It fails when a folder the pull request changes is not named after the plugin id, or commits `node_modules`. Each one calls the workflow with its own `path` and `artifact`.
 
 `publish` sends the gated packages of one plugin version, one folder per architecture, to the store's beta channel, with the account in `VOLUMIO_STORE_API_KEY`, `VOLUMIO_STORE_EMAIL` and `VOLUMIO_STORE_PASSWORD`. With `--version`, a build of another version prints `Superseded` and publishes nothing.
 
