@@ -1,0 +1,117 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { STORE_URL, storeClient, storeLogin } from '../src/store.js';
+
+const SIGN_IN = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=K';
+const CUSTOM_TOKEN = 'https://us-central1-myvolumio.cloudfunctions.net/api/v1/getCustomToken?idToken=ID';
+
+const fakeFetch = (answers) => {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    calls.push({ url, init });
+    const answer = answers[url];
+    const { status = 200, body = '' } = typeof answer === 'function' ? answer(init) : (answer ?? { status: 404 });
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => (typeof body === 'string' ? JSON.parse(body) : body),
+      text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+    };
+  };
+  return { fetch, calls };
+};
+
+test('storeLogin signs in, then trades the id token for a custom token', async () => {
+  const { fetch, calls } = fakeFetch({
+    [SIGN_IN]: { body: { idToken: 'ID' } },
+    [CUSTOM_TOKEN]: { body: 'CUSTOM' },
+  });
+  const token = await storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch });
+  assert.equal(token, 'CUSTOM');
+  assert.equal(calls[0].url, SIGN_IN);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { email: 'e@x.io', password: 'secret', returnSecureToken: true });
+  assert.equal(calls[1].url, CUSTOM_TOKEN);
+});
+
+test('storeLogin errors never carry the password or a token', async () => {
+  const signInFails = fakeFetch({ [SIGN_IN]: { status: 400, body: { error: 'secret ID' } } });
+  await assert.rejects(storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch: signInFails.fetch }), (error) => {
+    assert.doesNotMatch(String(error), /secret|ID/);
+    return true;
+  });
+  const tradeFails = fakeFetch({ [SIGN_IN]: { body: { idToken: 'ID' } }, [CUSTOM_TOKEN]: { status: 500 } });
+  await assert.rejects(storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch: tradeFails.fetch }), (error) => {
+    assert.doesNotMatch(String(error), /secret|ID|key=/);
+    return true;
+  });
+});
+
+test('getPlugin returns null on 404 and throws on 500', async () => {
+  const missing = fakeFetch({});
+  assert.equal(await storeClient({ token: 'T', fetch: missing.fetch }).getPlugin('p'), null);
+  const broken = fakeFetch({ [`${STORE_URL}/pluginsv2/plugin/p`]: { status: 500 } });
+  await assert.rejects(storeClient({ token: 'T', fetch: broken.fetch }).getPlugin('p'), /store GET \/pluginsv2\/plugin\/p: HTTP 500/);
+});
+
+test('getPlugin returns the record with the bearer token', async () => {
+  const { fetch, calls } = fakeFetch({ [`${STORE_URL}/pluginsv2/plugin/p`]: { body: { id: 'p' } } });
+  assert.deepEqual(await storeClient({ token: 'T', fetch }).getPlugin('p'), { id: 'p' });
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer T');
+});
+
+test('upload sends one multipart field "plugin" named after fileName, with the bearer token', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'store-'));
+  try {
+    const zip = join(dir, 'a.zip');
+    writeFileSync(zip, 'zipbytes');
+    const { fetch, calls } = fakeFetch({ [`${STORE_URL}/pluginsv2/plugin/upload/`]: { status: 200 } });
+    await storeClient({ token: 'T', fetch }).upload(zip, 'u.zip');
+    const { init } = calls[0];
+    assert.equal(init.method, 'POST');
+    assert.ok(init.body instanceof FormData);
+    assert.equal(init.body.get('plugin').name, 'u.zip');
+    assert.equal(await init.body.get('plugin').text(), 'zipbytes');
+    assert.equal(init.headers.Authorization, 'Bearer T');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('post sends the record as JSON', async () => {
+  const { fetch, calls } = fakeFetch({ [`${STORE_URL}/pluginsv2/plugin`]: { status: 200 } });
+  await storeClient({ token: 'T', fetch }).post({ id: 'p' });
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(calls[0].init.body), { id: 'p' });
+});
+
+test('a failing post throws a fixed message', async () => {
+  const { fetch } = fakeFetch({ [`${STORE_URL}/pluginsv2/plugin`]: { status: 403, body: 'T leaked' } });
+  await assert.rejects(storeClient({ token: 'T', fetch }).post({}), (error) => {
+    assert.equal(error.message, 'store POST /pluginsv2/plugin: HTTP 403');
+    return true;
+  });
+});
+
+test('storeLogin refuses a sign-in answer without an id token', async () => {
+  const { fetch, calls } = fakeFetch({ [SIGN_IN]: { body: {} } });
+  await assert.rejects(storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch }), { message: 'store login: no id token' });
+  assert.equal(calls.length, 1);
+});
+
+test('storeLogin refuses an empty custom token or an error body sent with HTTP 200', async () => {
+  for (const body of ['', '  \n', '""', 'Error: could not handle the request']) {
+    const { fetch } = fakeFetch({ [SIGN_IN]: { body: { idToken: 'ID' } }, [CUSTOM_TOKEN]: { body } });
+    await assert.rejects(storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch }), { message: 'store login: no custom token' });
+  }
+});
+
+test('storeLogin trims the custom token and strips one pair of double quotes', async () => {
+  for (const [body, token] of [['"TOKEN"', 'TOKEN'], ['  TOKEN\n', 'TOKEN']]) {
+    const { fetch } = fakeFetch({ [SIGN_IN]: { body: { idToken: 'ID' } }, [CUSTOM_TOKEN]: { body } });
+    assert.equal(await storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch }), token);
+  }
+});

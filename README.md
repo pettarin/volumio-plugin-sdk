@@ -107,6 +107,12 @@ The sandbox job runs the plugin as root on its runner, so it gets no token and h
 
 A repository with one plugin per top-level folder, like `volumio-plugins-sources-bookworm`, builds only the plugins a pull request changes: `scripts/changed-plugins.sh <base> <head>` prints them as a JSON array for a job matrix (`all` prints every plugin folder), and each one calls the workflow with its own `path` and `artifact`.
 
+`publish` sends the gated packages of one plugin version, one folder per architecture, to the store's beta channel, with the account in `VOLUMIO_STORE_API_KEY`, `VOLUMIO_STORE_EMAIL` and `VOLUMIO_STORE_PASSWORD`. With `--version`, a build of another version prints `Superseded` and publishes nothing.
+
+```bash
+npx --package=@volumio/plugin-sdk volumio-plugin publish <gated-dir>... [--version <v>]
+```
+
 `volumio-plugin package` copies the plugin without `.git`, `.github`, `.gitignore`, `node_modules`, test folders, the out folder, the files `init` writes for the developer's coding agent (`AGENTS.md`, `CLAUDE.md`, `VOLUMIO_API.md`) and the paths the manifest lists in `exclude` (G2 does not read them either, nor does the build), installs the production dependencies (after `npm run build` when the plugin has one), downloads each `system.binaries` entry that has a `url` for the target architecture to its `path` (after the build, so the build cannot replace it), leaves out the plugin's ELF files built for another architecture than this machine or `--arch`, which must be one the plugin declares (outside `node_modules`, where G3 judges), runs G1 `--built` and G2 on the result, and writes:
 
 - `<id>-<version>-<arch>.zip`: for `--arch`, else for this machine's architecture, or for the first one the manifest declares when it does not declare this one, as on an arm64 Mac (G3 still stops a native module built for this machine); files at the root, sorted, one mtime (the commit time, or `SOURCE_DATE_EPOCH`), so the same commit gives the same bytes. Outside a git checkout the zip is dated now, and `package` warns that it is not reproducible

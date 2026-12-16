@@ -1,0 +1,51 @@
+import { readFileSync } from 'node:fs';
+
+export const STORE_URL = 'https://plugins.volumio.workers.dev';
+
+const SIGN_IN_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword';
+const CUSTOM_TOKEN_URL = 'https://us-central1-myvolumio.cloudfunctions.net/api/v1/getCustomToken';
+
+const fail = (method, path, status) => new Error(`store ${method} ${path}: HTTP ${status}`);
+
+export async function storeLogin({ apiKey, email, password, fetch = globalThis.fetch }) {
+  const signIn = await fetch(`${SIGN_IN_URL}?key=${encodeURIComponent(apiKey)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, returnSecureToken: true }),
+  });
+  if (!signIn.ok) throw fail('POST', '/accounts:signInWithPassword', signIn.status);
+  const { idToken } = await signIn.json();
+  if (typeof idToken !== 'string' || !idToken) throw new Error('store login: no id token');
+  const custom = await fetch(`${CUSTOM_TOKEN_URL}?idToken=${encodeURIComponent(idToken)}`);
+  if (!custom.ok) throw fail('GET', '/api/v1/getCustomToken', custom.status);
+  const body = (await custom.text()).trim();
+  const token = body.length > 1 && body.startsWith('"') && body.endsWith('"') ? body.slice(1, -1) : body;
+  if (!token || token.startsWith('Error:')) throw new Error('store login: no custom token');
+  return token;
+}
+
+export function storeClient({ token, url = STORE_URL, fetch = globalThis.fetch }) {
+  const call = async (method, path, init = {}) => {
+    const response = await fetch(`${url}${path}`, { method, ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } });
+    if (!response.ok && response.status !== 404) throw fail(method, path, response.status);
+    return response;
+  };
+  const send = async (method, path, init) => {
+    const response = await call(method, path, init);
+    if (!response.ok) throw fail(method, path, response.status);
+  };
+  return {
+    async getPlugin(id) {
+      const response = await call('GET', `/pluginsv2/plugin/${encodeURIComponent(id)}`);
+      return response.ok ? response.json() : null;
+    },
+    upload(zipPath, fileName) {
+      const body = new FormData();
+      body.append('plugin', new Blob([readFileSync(zipPath)]), fileName);
+      return send('POST', '/pluginsv2/plugin/upload/', { body });
+    },
+    post(record) {
+      return send('POST', '/pluginsv2/plugin', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record) });
+    },
+  };
+}
