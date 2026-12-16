@@ -77,3 +77,8 @@ test('a package.json keeps through the round trip every volumio_info field the m
     assert.deepEqual(toPackageJson(fromPackageJson(source).manifest, source).volumio_info, source.volumio_info);
   }
 });
+
+test('toPackageJson writes the function, for Volumio to start one plugin per function', () => {
+  const { manifest } = fromPackageJson(legacy());
+  assert.equal(toPackageJson({ ...manifest, function: 'web-radio' }).volumio_info.function, 'web-radio');
+});

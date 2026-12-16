@@ -55,6 +55,7 @@ export function toPackageJson(manifest, pkg = {}) {
       architectures: manifest.arch,
       os: ['bookworm'],
       has_alsa_contribution: manifest.permissions?.includes('aampp') || undefined,
+      function: manifest.function,
     }),
   };
 }
