@@ -8,6 +8,7 @@ const MAX_LISTED_FILES = 3000;
 const SAFE_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SAFE_ARCH = /^[a-z0-9]+$/;
 const BUILD_SUFFIXES = ['-build', '-sandbox'];
+const ROOT_RULES = ['G2.shell.download', 'G2.shell.sudoers', 'G2.shell.sudo-stdin', 'G2.shell.package-manager', 'G2.binary.undeclared', 'G2.binary.sha256'];
 
 const field = (object, path) => path.split('.').reduce((value, key) => value?.[key], object);
 
@@ -82,7 +83,7 @@ const versionReason = ({ head, master, storePlugin }) => {
 };
 
 export function decide(facts) {
-  const { prs, files, changedFiles, head, master, folderOnMaster, artifacts, author, commitLogins, permission, store } = facts;
+  const { prs, files, changedFiles, head, master, folderOnMaster, artifacts, author, commitLogins, findings, permission, store } = facts;
   if (prs.length === 1 && prs[0].draft) return { merge: false, pr: prs[0].number, reason: 'The pull request is a draft.', isDraft: true };
   if (prs.length !== 1) return { merge: false, reason: 'No single open pull request for this commit.' };
   const pr = prs[0].number;
@@ -93,6 +94,9 @@ export function decide(facts) {
   const unbuilt = notBuilt(folder, head, artifacts);
   if (unbuilt) return refuse(pr, unbuilt);
   if (head.missing.length > 0) return refuse(pr, `package.json lacks ${head.missing.join(', ')}.`);
+  if (!Array.isArray(findings)) return refuse(pr, 'The findings of the build cannot be read.');
+  const root = [...new Set(findings.filter((rule) => ROOT_RULES.includes(rule)))];
+  if (root.length > 0) return refuse(pr, `The build has findings on what runs as root: ${root.join(', ')}.`);
   if (folderOnMaster !== false && !commitLogins.includes(author) && !WRITE_ACCESS.includes(permission)) {
     return refuse(pr, `${author} has no merged commit in ${folder} and no write access.`);
   }

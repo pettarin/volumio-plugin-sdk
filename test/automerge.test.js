@@ -13,6 +13,7 @@ const facts = (changes = {}) => ({
   artifacts: ['radio-armhf', 'radio-amd64', 'radio-armhf-build', 'radio-amd64-build'],
   author: 'ann',
   commitLogins: ['ann'],
+  findings: ['G2.js.console-log'],
   permission: 'none',
   store: 'ok',
   storePlugin: { id: 'radio', versions: [{ version: '1.0.0' }] },
@@ -229,4 +230,17 @@ test('decide refuses a version that is valid only once semver cleans it', () => 
     const head = { id: 'radio', version, arches: ['armhf', 'amd64'], missing: [] };
     refused({ head }, `Version ${version} is not a valid version.`);
   }
+});
+
+test('decide refuses a build with findings on what runs as root, each named once', () => {
+  refused({ findings: ['G2.shell.sudoers', 'G2.js.console-log', 'G2.binary.sha256', 'G2.shell.sudoers'] }, 'The build has findings on what runs as root: G2.shell.sudoers, G2.binary.sha256.');
+});
+
+test('decide refuses a build whose findings cannot be read', () => {
+  refused({ findings: null }, 'The findings of the build cannot be read.');
+});
+
+test('decide refuses root findings in a new folder too', () => {
+  const facts_ = { master: null, folderOnMaster: false, commitLogins: [], storePlugin: null, findings: ['G2.shell.download'] };
+  refused(facts_, 'The build has findings on what runs as root: G2.shell.download.');
 });

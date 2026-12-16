@@ -8,7 +8,8 @@ import { storeClient, storeLogin } from '../src/store.js';
 const API = 'https://api.github.com';
 const PER_PAGE = 100;
 const MANIFESTS = ['volumio-plugin.json', 'package.json'];
-const REQUIRED_ENV = ['GITHUB_TOKEN', 'GITHUB_REPOSITORY', 'RUN_ID', 'HEAD_SHA', 'MASTER_DIR', 'GITHUB_OUTPUT', 'VOLUMIO_STORE_API_KEY', 'VOLUMIO_STORE_EMAIL', 'VOLUMIO_STORE_PASSWORD'];
+const SAFE_ARCH = /^[a-z0-9]+$/;
+const REQUIRED_ENV = ['GITHUB_TOKEN', 'GITHUB_REPOSITORY', 'RUN_ID', 'HEAD_SHA', 'MASTER_DIR', 'GATED_DIR', 'GITHUB_OUTPUT', 'VOLUMIO_STORE_API_KEY', 'VOLUMIO_STORE_EMAIL', 'VOLUMIO_STORE_PASSWORD'];
 
 const missing = REQUIRED_ENV.filter((name) => !process.env[name]);
 if (missing.length > 0) {
@@ -59,6 +60,20 @@ const masterIds = () => readdirSync(env.MASTER_DIR, { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
   .map((entry) => ({ folder: entry.name, plugin: pluginOf(masterFiles(entry.name)) }));
 
+const findingsOf = (folder, arches) => {
+  try {
+    return arches.filter((arch) => typeof arch === 'string' && SAFE_ARCH.test(arch)).flatMap((arch) => {
+      const dir = join(env.GATED_DIR, `${folder}-${arch}`);
+      const files = readdirSync(dir).filter((name) => name.endsWith('.provenance.json'));
+      if (files.length === 0) throw new Error(`no provenance in ${folder}-${arch}`);
+      return files.flatMap((name) => JSON.parse(readFileSync(join(dir, name), 'utf8')).gates.findings.map((finding) => finding.rule));
+    });
+  } catch (e) {
+    process.stderr.write(`findings: ${e instanceof Error ? e.message : String(e)}\n`);
+    return null;
+  }
+};
+
 const permissionOf = async (login) => {
   try {
     return (await getJson(`${repo}/collaborators/${encodeURIComponent(login)}/permission`)).permission ?? 'none';
@@ -104,6 +119,7 @@ const gather = async () => {
     artifacts,
     author: user.login,
     commitLogins,
+    findings: findingsOf(folder, head.arches),
     permission: master === null ? 'none' : await permissionOf(user.login),
     ...(typeof head.id === 'string' ? await storeOf(head.id) : { store: 'error', storePlugin: null }),
   };
