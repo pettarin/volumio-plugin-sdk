@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  unit:
     runs-on: ubuntu-24.04
     strategy:
       matrix:
@@ -21,6 +21,13 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci --no-audit --no-fund
       - run: npm test
+
+  test:
+    if: always()
+    needs: unit
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.unit.result }}" = success
 
   build-example:
     uses: ./.github/workflows/build.yml
