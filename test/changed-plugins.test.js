@@ -7,9 +7,23 @@ import { spawnSync } from 'node:child_process';
 
 const script = new URL('../scripts/changed-plugins.sh', import.meta.url).pathname;
 const git = (cwd, ...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).stdout.trim();
-const write = (root, file, content = '{}') => {
+const write = (root, file, content) => {
   mkdirSync(join(root, file, '..'), { recursive: true });
-  writeFileSync(join(root, file), content);
+  const [folder, name] = file.split('/');
+  const id = name === 'volumio-plugin.json' ? { id: folder } : name === 'package.json' ? { name: folder } : {};
+  writeFileSync(join(root, file), content ?? JSON.stringify(id));
+};
+const commit = (repo, message) => {
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', message);
+  return git(repo, 'rev-parse', 'HEAD');
+};
+const sources = () => {
+  const repo = mkdtempSync(join(tmpdir(), 'sources-'));
+  git(repo, 'init', '-q', '-b', 'master');
+  write(repo, 'README.md');
+  write(repo, 'spotify/package.json', JSON.stringify({ name: 'spop' }));
+  return { repo, base: commit(repo, 'base') };
 };
 const changed = (cwd, ...args) => spawnSync('bash', [script, ...args], { cwd, encoding: 'utf8' });
 
@@ -50,4 +64,40 @@ test('lists a folder that has only volumio-plugin.json', () => {
 
   assert.deepEqual(JSON.parse(changed(repo, base, 'HEAD').stdout), ['sdk']);
   assert.deepEqual(JSON.parse(changed(repo, 'all').stdout), ['sdk']);
+});
+
+test('a pull request fails when a plugin folder it changes is not named after the plugin id', () => {
+  const { repo, base } = sources();
+  write(repo, 'nts-radio/volumio-plugin.json', JSON.stringify({ id: 'nts_radio' }));
+  commit(repo, 'head');
+  const result = changed(repo, base, 'HEAD');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /nts-radio: name the folder nts_radio, the plugin id/);
+});
+
+test('a pull request fails when it changes an old plugin whose folder is not named after its id', () => {
+  const { repo, base } = sources();
+  write(repo, 'spotify/index.js', 'x');
+  commit(repo, 'head');
+  const result = changed(repo, base, 'HEAD');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /spotify: name the folder spop, the plugin id/);
+});
+
+test('a pull request fails when it commits node_modules in a plugin folder', () => {
+  const { repo, base } = sources();
+  write(repo, 'nts_radio/volumio-plugin.json');
+  write(repo, 'nts_radio/node_modules/kew/index.js', 'x');
+  commit(repo, 'head');
+  const result = changed(repo, base, 'HEAD');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /nts_radio: node_modules is committed/);
+});
+
+test('a pull request that leaves an old misnamed folder alone, and a full rebuild, do not fail on it', () => {
+  const { repo, base } = sources();
+  write(repo, 'nts_radio/volumio-plugin.json');
+  commit(repo, 'head');
+  assert.deepEqual(JSON.parse(changed(repo, base, 'HEAD').stdout), ['nts_radio']);
+  assert.deepEqual(JSON.parse(changed(repo, 'all').stdout), ['nts_radio', 'spotify']);
 });
