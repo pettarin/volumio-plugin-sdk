@@ -96,15 +96,16 @@ const BUILT_ONLY = ['G1.main', 'G1.file.i18n'];
  * Gate G1 on one plugin folder.
  * @param {string} dir
  * @param {{ built?: boolean }} [options]  built: dir is the package CI built, not the source
- * @returns {{ dir: string, source?: 'manifest' | 'package.json', id?: string, version?: string, findings: Finding[], notRun?: string[], dropped?: string[] }}
+ * @returns {{ dir: string, source?: 'manifest' | 'package.json', id?: string, version?: string, findings: Finding[], notRun?: string[], dropped?: string[], packageJsonWritten?: true }}
  *   notRun: the rules check does not run here and package does
  */
 export function check(dir, { built = false } = {}) {
   const loaded = load(dir);
   if (loaded.failure) return { dir, findings: [loaded.failure] };
-  const packageJsonWritten = !built && loaded.source === 'manifest' && writeSourcePackageJson(dir, loaded.manifest, loaded.pkg);
+  const schema = schemaFindings(loaded.manifest, loaded.todo);
+  const packageJsonWritten = !built && loaded.source === 'manifest' && schema.length === 0 && writeSourcePackageJson(dir, loaded.manifest, loaded.pkg);
   const findings = [
-    ...schemaFindings(loaded.manifest, loaded.todo),
+    ...schema,
     ...ruleFindings(loaded),
     ...(built ? builtFindings(dir, loaded) : []),
     ...fileFindings(dir),

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // volumio_info field -> manifest field. Every other volumio_info field is reported as dropped.
@@ -60,11 +60,21 @@ export function toPackageJson(manifest, pkg = {}) {
   };
 }
 
+const parsedOrNull = (file) => {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
 export function writeSourcePackageJson(dir, manifest, pkg) {
   const { name, version, ...rest } = toPackageJson(manifest, pkg);
   const file = join(dir, 'package.json');
-  const text = `${JSON.stringify({ name, version, ...rest }, null, 2)}\n`;
-  if (existsSync(file) && readFileSync(file, 'utf8') === text) return false;
-  writeFileSync(file, text);
+  const next = { name, version, ...rest };
+  const exists = existsSync(file);
+  if (exists && lstatSync(file).isSymbolicLink()) return false;
+  if (exists && JSON.stringify(parsedOrNull(file)) === JSON.stringify(next)) return false;
+  writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
   return true;
 }
