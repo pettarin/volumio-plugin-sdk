@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { check } from '../src/check.js';
 import { initPlugin } from '../src/init.js';
 
 const CLI = fileURLToPath(new URL('../bin/volumio-plugin.js', import.meta.url));
@@ -37,6 +38,7 @@ test('init --template picks the template over the one --type gives, and refuses 
 test('check says how many errors and warnings it found, and which tools did not run here', () => {
   const dir = join(mkdtempSync(join(tmpdir(), 'cli-test-')), 'plugin');
   initPlugin(dir, { id: 'my_radio', type: 'music_service', function: FUNCTION, title: 'My radio', description: 'Plays my radio' });
+  check(dir);
   // Only node on the PATH: neither ShellCheck nor gitleaks.
   const run = cli(['check', dir], { PATH: dirname(process.execPath) });
   assert.equal(run.status, 0, run.stderr);

@@ -36,7 +36,6 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | `G1.author` | `package.json` has an `author`, which the store shows. A warning |
 | `G1.changelog` | The plugin has a `changelog` (`volumio_info.changelog` with only `package.json`), which the store shows for the version. A warning |
 | `G1.file.readme` | A README exists |
-| `G1.package-json` | The source `package.json` sets none of the fields `package` generates from the manifest: `name`, `version`, `description`, `license`, `engines.volumio`, `volumio_info` |
 | `G1.file.license` | A licence file exists: `LICENSE`, `LICENSE-MIT` and the like, `COPYING`, `UNLICENSE` or a `LICENSES/` folder |
 | `G1.manifest-fields` | The plugin has a `volumio-plugin.json` |
 | `G1.main` (`--built`) | `package.json` `main` is `index.js`, as the crypter needs |

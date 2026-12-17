@@ -116,7 +116,7 @@ const commands = {
     const { values, positionals: dirs } = parse(args, { built: { type: 'boolean' }, json: { type: 'boolean' } });
     const gaps = toolGaps();
     const results = (dirs.length ? dirs : ['.']).map((dir) => ({ ...check(dir, { built: values.built }), toolGaps: gaps }));
-    process.stdout.write(values.json ? `${JSON.stringify(results, null, 2)}\n` : results.map(print).join('') + notRunByCheck(results) + notRunHere(gaps));
+    process.stdout.write(values.json ? `${JSON.stringify(results, null, 2)}\n` : results.map((r) => (r.packageJsonWritten ? `${r.dir}/package.json updated from volumio-plugin.json\n` : '') + print(r)).join('') + notRunByCheck(results) + notRunHere(gaps));
     return results.some((r) => r.findings.some((f) => f.severity === 'error')) ? 1 : 0;
   },
   // --prepare <stage> only builds the plugin into stage; --from <stage> only gates and zips it. The

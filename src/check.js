@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import semver from 'semver';
 import { validateManifest } from './manifest.js';
-import { fromPackageJson, GENERATED } from './packageJson.js';
+import { fromPackageJson, writeSourcePackageJson } from './packageJson.js';
 import { g2 } from './g2/index.js';
 import { severityFor } from './severity.js';
 import { qualityFindings } from './quality.js';
@@ -78,12 +78,6 @@ const builtFindings = (dir, { pkg }) =>
     !existsSync(join(dir, 'i18n', 'strings_en.json')) && finding('G1.file.i18n', 'i18n/strings_en.json is missing', 'Add the English strings file'),
   ].filter(Boolean);
 
-// With volumio-plugin.json, package generates what Volumio reads from package.json, so the source must not set it.
-const at = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
-const generatedFindings = ({ source, pkg }) =>
-  source !== 'manifest' ? [] : GENERATED.filter((k) => at(pkg, k) !== undefined).map((k) =>
-    finding('G1.package-json', `package.json sets ${k}, which is generated from volumio-plugin.json`, `Remove ${k} from package.json`));
-
 const fileFindings = (dir) => {
   const names = readdirSync(dir);
   const has = (re) => names.some((n) => re.test(n));
@@ -94,8 +88,6 @@ const fileFindings = (dir) => {
   ].filter(Boolean);
 };
 
-// Rules only check runs: package builds package.json from the manifest itself.
-export const SOURCE_ONLY = ['G1.package-json'];
 // Rules only package runs: they read the built package, after the build installed the dependencies.
 const PACKAGE_ONLY = ['G2.audit', 'G2.licence', 'G2.binary', 'G3.lockfile', 'G3.native-arch'];
 const BUILT_ONLY = ['G1.main', 'G1.file.i18n'];
@@ -110,10 +102,11 @@ const BUILT_ONLY = ['G1.main', 'G1.file.i18n'];
 export function check(dir, { built = false } = {}) {
   const loaded = load(dir);
   if (loaded.failure) return { dir, findings: [loaded.failure] };
+  const packageJsonWritten = !built && loaded.source === 'manifest' && writeSourcePackageJson(dir, loaded.manifest, loaded.pkg);
   const findings = [
     ...schemaFindings(loaded.manifest, loaded.todo),
     ...ruleFindings(loaded),
-    ...(built ? builtFindings(dir, loaded) : generatedFindings(loaded)),
+    ...(built ? builtFindings(dir, loaded) : []),
     ...fileFindings(dir),
     ...qualityFindings(dir),
     ...g2(dir, {
@@ -127,5 +120,5 @@ export function check(dir, { built = false } = {}) {
       : []),
   ];
   const notRun = [...(built ? [] : BUILT_ONLY), ...PACKAGE_ONLY];
-  return { dir, source: loaded.source, id: loaded.manifest.id, version: loaded.manifest.version, findings, notRun, ...(loaded.source === 'package.json' && { dropped: loaded.dropped }) };
+  return { dir, source: loaded.source, id: loaded.manifest.id, version: loaded.manifest.version, findings, notRun, ...(packageJsonWritten && { packageJsonWritten }), ...(loaded.source === 'package.json' && { dropped: loaded.dropped }) };
 }
