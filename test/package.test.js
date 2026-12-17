@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { archOf, declaredArches, elfArch, nativeFindings, packagePlugin, preparePackage, sealPackage } from '../src/package.js';
-import { check, SOURCE_ONLY } from '../src/check.js';
+import { check } from '../src/check.js';
 
 const elf = (machine) => {
   const b = Buffer.alloc(64);
@@ -326,7 +326,7 @@ test('check and package report the same findings, apart from the rules each one 
     const checked = check(src);
     const built = packagePlugin(src, options(mkdtempSync(join(tmpdir(), 'vpk-out-')))).provenance.gates.findings;
     const runsOnly = (rules) => (f) => rules.some((r) => f.rule === r || f.rule.startsWith(`${r}.`));
-    const fromCheck = checked.findings.filter((f) => !runsOnly(SOURCE_ONLY)(f)).map(key).sort();
+    const fromCheck = checked.findings.map(key).sort();
     const fromPackage = built.filter((f) => !runsOnly(checked.notRun)(f)).map(key).sort();
     assert.ok(fromCheck.length > 0, src);
     assert.deepEqual(fromPackage, fromCheck, src);

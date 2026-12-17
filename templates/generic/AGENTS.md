@@ -14,7 +14,7 @@ Before you write code, read `VOLUMIO_API.md`. It describes the plugin API that t
 | `install.sh`, `uninstall.sh` | Run as root on the device when the plugin is installed and removed |
 | `test/` | Tests that run the plugin against a fake Volumio (`test/volumio.js`) |
 
-`package.json` holds dependencies and scripts only. Never set its `name`, `version`, `description`, `license`, `engines.volumio` or `volumio_info`: the build writes them from `volumio-plugin.json`.
+`package.json` holds dependencies and scripts. Its `name`, `version`, `description`, `license`, `engines.volumio` and `volumio_info` are copies of `volumio-plugin.json`: `volumio-plugin check` writes them. Change them in `volumio-plugin.json` only.
 
 ## After every change
 

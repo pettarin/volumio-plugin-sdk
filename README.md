@@ -19,7 +19,7 @@ Every new plugin carries instructions for coding agents, so that someone who doe
 
 `AGENTS.md` stays the same across plugin APIs. `VOLUMIO_API.md` is the one file that changes with the API: a test fails when the schema's `engines.api` and the file's title disagree.
 
-The developer edits only `volumio-plugin.json`: `package` writes `name`, `version`, `description`, `license`, `engines.volumio` and `volumio_info` into the `package.json` that ships, which is what Volumio reads today. The `aampp` permission sets `volumio_info.has_alsa_contribution`, without which Volumio leaves the plugin's ALSA snippet out of the chain. `function` is written to `volumio_info.function`, for Volumio to start one plugin per function. `engines.api` is `"1"`, the plugin API Volumio runs. Here a v1 plugin has only a `package.json` and a v2 plugin has a `volumio-plugin.json`: both run on that same API.
+The developer edits only `volumio-plugin.json`: `package` writes `name`, `version`, `description`, `license`, `engines.volumio` and `volumio_info` into the `package.json` that ships, which is what Volumio reads today. `check` writes the same fields from `volumio-plugin.json` into the source `package.json` when they differ and the manifest is valid. The `aampp` permission sets `volumio_info.has_alsa_contribution`, without which Volumio leaves the plugin's ALSA snippet out of the chain. `function` is written to `volumio_info.function`, for Volumio to start one plugin per function. `engines.api` is `"1"`, the plugin API Volumio runs. Here a v1 plugin has only a `package.json` and a v2 plugin has a `volumio-plugin.json`: both run on that same API.
 
 ## Checks
 
@@ -27,7 +27,7 @@ The developer edits only `volumio-plugin.json`: `package` writes `name`, `versio
 npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built] [--json]
 ```
 
-`check` runs gate G1 and exits 1 when any error is found. Each plugin's line counts its errors and warnings. ShellCheck and gitleaks are optional on a laptop and required in the Volumio build: when one is not installed, or is not the version the build pins, `check` says so (`package` on stderr; `--json` in `toolGaps`). `check` also names the rules only `package` runs, on the built package (`notRun` in `--json`): `G2.audit`, `G2.licence`, `G2.binary`, `G3.lockfile`, `G3.native-arch`, and `G1.main` and `G1.file.i18n` without `--built`. `--help` prints the usage. `--built` checks the package CI built rather than the source: a TypeScript source may keep `main` and i18n in a build folder, the built package may not. A folder without `volumio-plugin.json` is read from `package.json` (`volumio_info`), with a `G1.manifest-fields` finding that names the fields only the manifest has (`function`, `permissions`).
+`check` runs gate G1 and exits 1 when any error is found. When the manifest is valid and the source `package.json` differs from it, `check` also updates that file, and `--json` carries `packageJsonWritten: true`. Each plugin's line counts its errors and warnings. ShellCheck and gitleaks are optional on a laptop and required in the Volumio build: when one is not installed, or is not the version the build pins, `check` says so (`package` on stderr; `--json` in `toolGaps`). `check` also names the rules only `package` runs, on the built package (`notRun` in `--json`): `G2.audit`, `G2.licence`, `G2.binary`, `G3.lockfile`, `G3.native-arch`, and `G1.main` and `G1.file.i18n` without `--built`. `--help` prints the usage. `--built` checks the package CI built rather than the source: a TypeScript source may keep `main` and i18n in a build folder, the built package may not. A folder without `volumio-plugin.json` is read from `package.json` (`volumio_info`), with a `G1.manifest-fields` finding that names the fields only the manifest has (`function`, `permissions`).
 
 | Rule | Checks |
 | --- | --- |
@@ -36,7 +36,6 @@ npx --package=@volumio/plugin-sdk volumio-plugin check [plugin-dir ...] [--built
 | `G1.author` | `package.json` has an `author`, which the store shows. A warning |
 | `G1.changelog` | The plugin has a `changelog` (`volumio_info.changelog` with only `package.json`), which the store shows for the version. A warning |
 | `G1.file.readme` | A README exists |
-| `G1.package-json` | The source `package.json` sets none of the fields `package` generates from the manifest: `name`, `version`, `description`, `license`, `engines.volumio`, `volumio_info` |
 | `G1.file.license` | A licence file exists: `LICENSE`, `LICENSE-MIT` and the like, `COPYING`, `UNLICENSE` or a `LICENSES/` folder |
 | `G1.manifest-fields` | The plugin has a `volumio-plugin.json` |
 | `G1.main` (`--built`) | `package.json` `main` is `index.js`, as the crypter needs |

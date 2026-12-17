@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { initPlugin } from '../src/init.js';
 import { check } from '../src/check.js';
 import { packagePlugin } from '../src/package.js';
@@ -146,14 +147,101 @@ test('the package.json Volumio reads comes from the manifest', () => {
   });
 });
 
-test('a source with volumio-plugin.json may not set what package generates', (t) => {
+const edit = (dir, file, change) => writeFileSync(join(dir, file), `${JSON.stringify(change(json(dir, file)), null, 2)}\n`);
+
+test('check writes the generated fields into a stale package.json', (t) => {
   const dir = tmp(t);
   initPlugin(dir, options);
+  edit(dir, 'package.json', (p) => ({ ...p, version: '0.0.9' }));
+  edit(dir, 'volumio-plugin.json', (m) => ({ ...m, version: '0.2.0' }));
+  const checked = check(dir);
   const pkg = json(dir, 'package.json');
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...pkg, name: 'x', version: '1.0.0', description: 'x', license: 'MIT', engines: { ...pkg.engines, volumio: '>=4' }, volumio_info: {} }));
-  assert.deepEqual(check(dir).findings.map((f) => f.message), ['name', 'version', 'description', 'license', 'engines.volumio', 'volumio_info']
-    .map((k) => `package.json sets ${k}, which is generated from volumio-plugin.json`));
-  assert.deepEqual(check(dir, { built: true }).findings.filter((f) => f.rule === 'G1.package-json'), []);
+  assert.equal(checked.packageJsonWritten, true);
+  assert.equal(pkg.version, '0.2.0');
+  assert.ok(pkg.dependencies.kew);
+  assert.ok(pkg.author);
+  assert.deepEqual(Object.keys(pkg).slice(0, 2), ['name', 'version']);
+  assert.deepEqual(checked.findings.filter((f) => f.rule === 'G1.package-json'), []);
+});
+
+test('check writes nothing when package.json is current', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, options);
+  check(dir);
+  const before = readFileSync(join(dir, 'package.json'), 'utf8');
+  const second = check(dir);
+  assert.equal('packageJsonWritten' in second, false);
+  assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), before);
+});
+
+test('check creates package.json from the manifest when it is missing', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, options);
+  rmSync(join(dir, 'package.json'));
+  assert.equal(check(dir).packageJsonWritten, true);
+  assert.equal(json(dir, 'package.json').name, 'my_radio');
+});
+
+test('check writes nothing and reports G1.schema when the manifest lacks description', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, options);
+  edit(dir, 'volumio-plugin.json', ({ description, ...m }) => m);
+  const before = readFileSync(join(dir, 'package.json'), 'utf8');
+  let result;
+  assert.doesNotThrow(() => { result = check(dir); });
+  assert.equal('packageJsonWritten' in result, false);
+  assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), before);
+  assert.ok(result.findings.some((f) => f.rule === 'G1.schema'));
+});
+
+test('check writes nothing and reports G1.schema when permissions is an object', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, options);
+  edit(dir, 'volumio-plugin.json', (m) => ({ ...m, permissions: {} }));
+  const before = readFileSync(join(dir, 'package.json'), 'utf8');
+  let result;
+  assert.doesNotThrow(() => { result = check(dir); });
+  assert.equal('packageJsonWritten' in result, false);
+  assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), before);
+  assert.ok(result.findings.some((f) => f.rule === 'G1.schema'));
+});
+
+test('check does not write through a package.json symlink', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, options);
+  const target = join(dirname(dir), 'outside.json');
+  writeFileSync(target, `${JSON.stringify({ ...json(dir, 'package.json'), version: '0.0.9' }, null, 2)}\n`);
+  rmSync(join(dir, 'package.json'));
+  symlinkSync(target, join(dir, 'package.json'));
+  const before = readFileSync(target, 'utf8');
+  const result = check(dir);
+  assert.equal('packageJsonWritten' in result, false);
+  assert.equal(readFileSync(target, 'utf8'), before);
+});
+
+test('check writes nothing when package.json has current content in other formatting', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, options);
+  check(dir);
+  const text = JSON.stringify(json(dir, 'package.json'), null, '\t').replace(/\n/g, '\r\n');
+  writeFileSync(join(dir, 'package.json'), text);
+  const result = check(dir);
+  assert.equal('packageJsonWritten' in result, false);
+  assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), text);
+});
+
+test('check leaves a built package and a package.json-only plugin untouched', (t) => {
+  const dir = tmp(t);
+  initPlugin(dir, options);
+  edit(dir, 'package.json', (p) => ({ ...p, version: '0.0.9' }));
+  const stale = readFileSync(join(dir, 'package.json'), 'utf8');
+  check(dir, { built: true });
+  assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), stale);
+  const hello = join(dirname(dir), 'hello');
+  cpSync(fileURLToPath(new URL('../examples/hello', import.meta.url)), hello, { recursive: true });
+  const helloBefore = readFileSync(join(hello, 'package.json'), 'utf8');
+  check(hello);
+  assert.equal(readFileSync(join(hello, 'package.json'), 'utf8'), helloBefore);
 });
 
 test("a new plugin takes only v-conf from Volumio, by its literal path, and ships no copy of it (GPL-3.0)", (t) => {
@@ -176,3 +264,21 @@ test('init writes the author into package.json and a changelog into the manifest
   assert.equal(json(other, 'package.json').author, `The ${options.title} authors`);
   assert.equal(json(other, 'volumio-plugin.json').changelog, 'First release');
 });
+
+for (const type of ['music_service', 'system_controller']) {
+  test(`init writes what volumio plugin submit reads into package.json for a ${type} plugin`, (t) => {
+    const dir = tmp(t);
+    initPlugin(dir, { ...options, type });
+    const pkg = json(dir, 'package.json');
+    assert.equal(pkg.name, 'my_radio');
+    assert.equal(pkg.version, '0.1.0');
+    assert.equal(pkg.description, 'Plays my radio');
+    assert.equal(pkg.license, 'MIT');
+    assert.equal(pkg.engines.volumio, '>=4.0.0 <5.0.0');
+    assert.equal(pkg.volumio_info.plugin_type, type);
+    assert.equal(pkg.volumio_info.prettyName, 'My "best" radio');
+    assert.deepEqual(pkg.volumio_info.os, ['bookworm']);
+    assert.deepEqual(pkg.volumio_info.architectures, json(dir, 'volumio-plugin.json').arch);
+    assert.equal('packageJsonWritten' in check(dir), false);
+  });
+}

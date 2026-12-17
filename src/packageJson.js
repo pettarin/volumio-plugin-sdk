@@ -1,3 +1,6 @@
+import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 // volumio_info field -> manifest field. Every other volumio_info field is reported as dropped.
 const RENAMED = { prettyName: 'title', details: 'description', icon: 'icon', changelog: 'changelog', boot_priority: 'bootPriority' };
 const MAPPED = new Set(['plugin_type', 'architectures', 'has_alsa_contribution', ...Object.keys(RENAMED)]);
@@ -32,9 +35,6 @@ export function fromPackageJson(pkg) {
   };
 }
 
-// What toPackageJson writes over the plugin's own package.json: check stops a source that sets them.
-export const GENERATED = ['name', 'version', 'description', 'license', 'engines.volumio', 'volumio_info'];
-
 /**
  * The package.json Volumio reads today, from a manifest: the manifest is the single source,
  * so name, version, description, licence, engines.volumio and volumio_info are overwritten.
@@ -58,4 +58,23 @@ export function toPackageJson(manifest, pkg = {}) {
       function: manifest.function,
     }),
   };
+}
+
+const parsedOrNull = (file) => {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+export function writeSourcePackageJson(dir, manifest, pkg) {
+  const { name, version, ...rest } = toPackageJson(manifest, pkg);
+  const file = join(dir, 'package.json');
+  const next = { name, version, ...rest };
+  const exists = existsSync(file);
+  if (exists && lstatSync(file).isSymbolicLink()) return false;
+  if (exists && JSON.stringify(parsedOrNull(file)) === JSON.stringify(next)) return false;
+  writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+  return true;
 }

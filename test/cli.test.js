@@ -70,3 +70,17 @@ test('arch --sandbox prints only the declared architectures that have a sandbox'
   assert.notEqual(arm64.status, 0);
   assert.match(arm64.stderr, /Unsupported architecture: arm64/);
 });
+
+test('check prints that it updated package.json, and --json carries packageJsonWritten', () => {
+  const base = mkdtempSync(join(tmpdir(), 'cli-test-'));
+  const dir = join(base, 'plugin');
+  initPlugin(dir, { id: 'my_radio', type: 'music_service', function: FUNCTION, title: 'My radio', description: 'Plays my radio' });
+  const stale = () => {
+    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    writeFileSync(join(dir, 'package.json'), `${JSON.stringify({ ...pkg, version: '0.0.9' }, null, 2)}\n`);
+  };
+  stale();
+  assert.ok(cli(['check', dir]).stdout.includes(`${join(dir, 'package.json')} updated from volumio-plugin.json`));
+  stale();
+  assert.equal(JSON.parse(cli(['check', dir, '--json']).stdout)[0].packageJsonWritten, true);
+});
