@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateManifest } from './manifest.js';
 import { files } from './package.js';
+import { writeSourcePackageJson } from './packageJson.js';
 
 const TEMPLATES = new URL('../templates/', import.meta.url);
 // generic, plus templates copied over it: one per plugin type that needs its own code, and service, for any type.
@@ -47,6 +48,7 @@ export function initPlugin(dir, { id, type, function: fn, title, description, au
     const path = join(dir, file);
     writeFileSync(path, fill(readFileSync(path, 'utf8'), values, file.endsWith('.json')));
   }
+  writeSourcePackageJson(dir, manifest, JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')));
   return written.sort();
 }
 

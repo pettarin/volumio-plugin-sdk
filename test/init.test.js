@@ -223,3 +223,21 @@ test('init writes the author into package.json and a changelog into the manifest
   assert.equal(json(other, 'package.json').author, `The ${options.title} authors`);
   assert.equal(json(other, 'volumio-plugin.json').changelog, 'First release');
 });
+
+for (const type of ['music_service', 'system_controller']) {
+  test(`init writes what volumio plugin submit reads into package.json for a ${type} plugin`, (t) => {
+    const dir = tmp(t);
+    initPlugin(dir, { ...options, type });
+    const pkg = json(dir, 'package.json');
+    assert.equal(pkg.name, 'my_radio');
+    assert.equal(pkg.version, '0.1.0');
+    assert.equal(pkg.description, 'Plays my radio');
+    assert.equal(pkg.license, 'MIT');
+    assert.equal(pkg.engines.volumio, '>=4.0.0 <5.0.0');
+    assert.equal(pkg.volumio_info.plugin_type, type);
+    assert.equal(pkg.volumio_info.prettyName, 'My "best" radio');
+    assert.deepEqual(pkg.volumio_info.os, ['bookworm']);
+    assert.deepEqual(pkg.volumio_info.architectures, json(dir, 'volumio-plugin.json').arch);
+    assert.equal(check(dir).packageJsonWritten, undefined);
+  });
+}
