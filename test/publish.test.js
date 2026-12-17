@@ -42,9 +42,11 @@ const stored = (versions, verified = true) => ({
 
 const fakeStore = (responses) => {
   const calls = [];
+  const records = [];
   let gets = 0;
   return {
     calls,
+    records,
     getPlugin: async () => {
       calls.push('get');
       const next = responses[Math.min(gets, responses.length - 1)];
@@ -52,7 +54,7 @@ const fakeStore = (responses) => {
       return typeof next === 'function' ? next(calls) : next;
     },
     upload: async (zip, fileName) => { calls.push(`upload ${/-(\w+)\.zip$/.exec(zip)[1]} ${fileName}`); },
-    post: async (record) => { calls.push(`post ${record.architectures[0]}`); },
+    post: async (record) => { records.push(record); calls.push(`post ${record.architectures[0]}`); },
   };
 };
 
@@ -192,4 +194,78 @@ test('publish counts an arch only when the plugin lists it too, and gives up whe
   const store = fakeStore([null, { ...stored([['1.0.0', ['armhf']]]), variants: [] }]);
   await assert.rejects(publish({ dirs: [gated()], ...deps(store) }), /armhf did not appear in the store/);
   assert.equal(store.calls.filter((c) => c === 'get').length, 31);
+});
+
+const submitted = (plugin, version, channel = 'pending') => ({
+  ...plugin,
+  versions: plugin.versions.map((v) => (v.version === version ? { ...v, channel } : v)),
+  submission: { version, pr: 7, createdPlugin: false, needsMaintainer: false },
+});
+
+test('storeRecord adds githubOwner only when given', () => {
+  const args = { arch: 'armhf', fileName: 'u.zip', repository: 'https://github.com/volumio/sources', today: new Date(2027, 0, 5) };
+  assert.equal(storeRecord(PKG, { ...args, githubOwner: 'github:ann' }).githubOwner, 'github:ann');
+  assert.equal(Object.hasOwn(storeRecord(PKG, args), 'githubOwner'), false);
+});
+
+test('publish puts githubOwner on every record it posts, and leaves it out when not given', async () => {
+  const dirs = [gated({ arch: 'armhf' }), gated({ arch: 'amd64' })];
+  const withOwner = fakeStore([null, stored([['1.0.0', ['armhf']]]), stored([['1.0.0', ['armhf', 'amd64']]])]);
+  await publish({ dirs, githubOwner: 'github:ann', ...deps(withOwner) });
+  assert.deepEqual(withOwner.records.map((r) => r.githubOwner), ['github:ann', 'github:ann']);
+  const without = fakeStore([null, stored([['1.0.0', ['armhf']]])]);
+  await publish({ dirs: [gated()], ...deps(without) });
+  assert.equal(Object.hasOwn(without.records[0], 'githubOwner'), false);
+});
+
+test('publish over a pending version uploads every arch and waits until the store moves it to beta', async () => {
+  const dirs = [gated({ arch: 'armhf' }), gated({ arch: 'amd64' })];
+  const device = submitted(stored([['1.0.0', ['armhf', 'amd64']]]), '1.0.0');
+  const stillPending = { ...device, submission: undefined };
+  const store = fakeStore([device, stillPending, stored([['1.0.0', ['armhf']]]), stored([['1.0.0', ['armhf', 'amd64']]])]);
+  const result = await publish({ dirs, ...deps(store) });
+  assert.deepEqual(store.calls, ['get', 'upload armhf uuid.zip', 'post armhf', 'get', 'get', 'upload amd64 uuid.zip', 'post amd64', 'get']);
+  assert.deepEqual(result.published, ['armhf', 'amd64']);
+});
+
+test('publish gives up when a pending version never leaves the pending channel', async () => {
+  const store = fakeStore([submitted(stored([['1.0.0', ['armhf']]]), '1.0.0')]);
+  await assert.rejects(publish({ dirs: [gated()], ...deps(store) }), /armhf did not appear in the store/);
+  assert.equal(store.calls.filter((c) => c === 'get').length, 31);
+});
+
+test('publish resumes an interrupted submission: it re-sends every arch and waits until the store drops the submission', async () => {
+  const dirs = [gated({ arch: 'armhf' }), gated({ arch: 'amd64' })];
+  const interrupted = submitted(stored([['1.0.0', ['armhf', 'amd64']]]), '1.0.0', 'beta');
+  const store = fakeStore([interrupted, interrupted, stored([['1.0.0', ['armhf', 'amd64']]])]);
+  const result = await publish({ dirs, ...deps(store) });
+  assert.deepEqual(store.calls, ['get', 'upload armhf uuid.zip', 'post armhf', 'get', 'get', 'upload amd64 uuid.zip', 'post amd64', 'get']);
+  assert.deepEqual(result.published, ['armhf', 'amd64']);
+});
+
+test('publish does not count a pending version as the newest', async () => {
+  const pendingNewer = submitted(stored([['1.2.0', ['armhf']], ['1.0.0', ['armhf']]]), '1.2.0');
+  const after = submitted(stored([['1.2.0', ['armhf']], ['1.1.0', ['armhf']], ['1.0.0', ['armhf']]]), '1.2.0');
+  const store = fakeStore([pendingNewer, after]);
+  assert.deepEqual((await publish({ dirs: [gated({ version: '1.1.0' })], ...deps(store) })).published, ['armhf']);
+});
+
+test('publish still refuses a stable version that a submission names, before any upload', async () => {
+  const store = fakeStore([submitted(stored([['1.0.0', ['armhf']]]), '1.0.0', 'stable')]);
+  await assert.rejects(publish({ dirs: [gated()], ...deps(store) }), { message: 'my_radio 1.0.0 is on the stable channel in the store' });
+  assert.deepEqual(store.calls, ['get']);
+});
+
+test('publish through the CLI refuses an --owner that is not github:<login>, before signing in', () => {
+  for (const owner of ['ann', 'github:', 'gitlab:ann', 'github:ann b', 'github:a_b', `github:${'a'.repeat(40)}`, 'github:ann\n']) {
+    const run = spawnSync(process.execPath, [CLI, 'publish', gated(), '--owner', owner], { encoding: 'utf8', env: STORE_ENV });
+    assert.equal(run.status, 2, owner);
+    assert.match(run.stderr, /--owner must be github:<login>/);
+  }
+});
+
+test('publish through the CLI takes a valid --owner and goes on to read the artifacts', () => {
+  const run = spawnSync(process.execPath, [CLI, 'publish', gated({ errors: 1 }), '--owner', `github:Ann-${'b'.repeat(35)}`], { encoding: 'utf8', env: STORE_ENV });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /gate error/);
 });

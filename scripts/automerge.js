@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { commentBody, decide, oneFolder, pluginOf } from '../src/automerge.js';
+import { commentBody, decide, isFromStore, oneFolder, pluginOf } from '../src/automerge.js';
 import { storeClient, storeLogin } from '../src/store.js';
 
 const API = 'https://api.github.com';
@@ -94,7 +94,7 @@ const storeOf = async (id) => {
 
 const gather = async () => {
   const open = await pages(`${repo}/pulls?state=open&base=master`);
-  const prs = open.filter((pr) => pr.head.sha === env.HEAD_SHA).map(({ number, draft, user }) => ({ number, draft, user }));
+  const prs = open.filter((pr) => pr.head.sha === env.HEAD_SHA).map(({ number, draft, user, head }) => ({ number, draft, user, head }));
   if (prs.length !== 1) return { prs, files: [] };
   const [{ number, user }] = prs;
   const { changed_files: changedFiles } = await getJson(`${repo}/pulls/${number}`);
@@ -121,6 +121,7 @@ const gather = async () => {
     commitLogins,
     findings: findingsOf(folder, head.arches),
     permission: master === null ? 'none' : await permissionOf(user.login),
+    fromStore: isFromStore({ pr: prs[0], folder, storeAppLogin: env.STORE_APP_LOGIN, repository: env.GITHUB_REPOSITORY }),
     ...(typeof head.id === 'string' ? await storeOf(head.id) : { store: 'error', storePlugin: null }),
   };
 };
@@ -139,12 +140,12 @@ const output = (values) => {
 const main = async () => {
   const result = decide(await gather());
   if (result.merge) {
-    output({ merge: 'true', pr: result.pr, folder: result.folder, version: result.version, comment: '' });
+    output({ merge: 'true', pr: result.pr, folder: result.folder, version: result.version, method: result.method, comment: '' });
     return;
   }
   const body = commentBody(result.reason);
   const comment = result.pr !== undefined && !result.isDraft && !(await alreadyCommented(result.pr, body)) ? body : '';
-  output({ merge: 'false', pr: result.pr, folder: '', version: '', comment });
+  output({ merge: 'false', pr: result.pr, folder: '', version: '', method: 'squash', comment });
 };
 
 main().catch((e) => {

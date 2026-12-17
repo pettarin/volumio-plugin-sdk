@@ -43,7 +43,7 @@ export function readGated(dirs) {
   return { id, version, arches, pkg };
 }
 
-export function storeRecord(pkg, { arch, fileName, repository, today }) {
+export function storeRecord(pkg, { arch, fileName, repository, today, githubOwner }) {
   const info = pkg.volumio_info;
   return {
     category: info.plugin_type,
@@ -65,6 +65,7 @@ export function storeRecord(pkg, { arch, fileName, repository, today }) {
     version: pkg.version,
     fileName,
     channel: 'beta',
+    ...(githubOwner ? { githubOwner } : {}),
   };
 }
 
@@ -73,27 +74,31 @@ export function missingArches(plugin, version, arches) {
   return arches.filter((arch) => !present.has(`volumio/bookworm/${arch}`));
 }
 
-export async function publish({ dirs, store, expectVersion, sleep, uuid, today }) {
+const isSubmissionDone = (plugin, version) => plugin.versions?.find((v) => v.version === version)?.channel === 'beta' && plugin.submission?.version !== version;
+
+export async function publish({ dirs, store, expectVersion, sleep, uuid, today, githubOwner }) {
   const { id, version, arches, pkg } = readGated(dirs);
   if (expectVersion && expectVersion !== version) throw Object.assign(new Error(`superseded: built ${version}, expected ${expectVersion}`), { superseded: { built: version, expected: expectVersion } });
   let plugin = await store.getPlugin(id);
-  const listed = (plugin?.versions ?? []).map((v) => v.version);
+  const listed = (plugin?.versions ?? []).filter((v) => v.channel !== 'pending').map((v) => v.version);
   const newest = listed.reduce((top, v) => (top === undefined || semver.gt(v, top) ? v : top), undefined);
   if (newest && !listed.includes(version) && semver.gt(newest, version)) throw new Error(`${id} ${version} is older than ${newest} in the store`);
   const listedVersion = plugin?.versions?.find((v) => v.version === version);
-  if (listedVersion && listedVersion.channel !== 'beta') throw new Error(`${id} ${version} is on the ${listedVersion.channel} channel in the store`);
-  const missing = missingArches(plugin, version, arches.map((a) => a.arch));
+  const isPending = listedVersion?.channel === 'pending';
+  const isSubmitted = isPending || plugin?.submission?.version === version;
+  if (listedVersion && !isPending && listedVersion.channel !== 'beta') throw new Error(`${id} ${version} is on the ${listedVersion.channel} channel in the store`);
+  const missing = isSubmitted ? arches.map((a) => a.arch) : missingArches(plugin, version, arches.map((a) => a.arch));
   if (!missing.length) throw new Error(`${id} ${version} is already in the store`);
   for (const arch of missing) {
     const { zip, provenance } = arches.find((a) => a.arch === arch);
     const fileName = `${uuid()}.zip`;
     await store.upload(zip, fileName);
-    await store.post(storeRecord(pkg, { arch, fileName, repository: `https://github.com/${provenance.source.repository}`, today }));
+    await store.post(storeRecord(pkg, { arch, fileName, repository: `https://github.com/${provenance.source.repository}`, today, githubOwner }));
     for (let attempt = 0; ; attempt += 1) {
       if (attempt === POLL_ATTEMPTS) throw new Error(`${arch} did not appear in the store`);
       if (attempt) await sleep(POLL_INTERVAL_MS);
       plugin = await store.getPlugin(id);
-      if (!missingArches(plugin, version, [arch]).length && (plugin.variants ?? []).includes(`volumio/bookworm/${arch}`)) break;
+      if (!missingArches(plugin, version, [arch]).length && (plugin.variants ?? []).includes(`volumio/bookworm/${arch}`) && (!isSubmitted || isSubmissionDone(plugin, version))) break;
     }
   }
   return { id, version, published: missing, hidden: plugin?.verified !== true };

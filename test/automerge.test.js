@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MARKER, commentBody, decide, oneFolder, pluginOf } from '../src/automerge.js';
+import { MARKER, commentBody, decide, isFromStore, oneFolder, pluginOf } from '../src/automerge.js';
 
 const facts = (changes = {}) => ({
   prs: [{ number: 7, draft: false, user: { login: 'ann' } }],
@@ -23,7 +23,7 @@ const facts = (changes = {}) => ({
 const refused = (changes, reason) => assert.deepEqual(decide(facts(changes)), { merge: false, pr: 7, reason });
 
 test('decide merges a plugin that passes every guard', () => {
-  assert.deepEqual(decide(facts()), { merge: true, pr: 7, folder: 'radio', version: '1.1.0' });
+  assert.deepEqual(decide(facts()), { merge: true, pr: 7, folder: 'radio', version: '1.1.0', method: 'squash' });
 });
 
 test('decide refuses when two pull requests have the head sha', () => {
@@ -97,7 +97,7 @@ test('decide merges an author with maintain or admin access', () => {
 
 test('decide merges a new folder from any author', () => {
   const merged = decide(facts({ master: null, folderOnMaster: false, commitLogins: [], permission: 'none', storePlugin: null }));
-  assert.deepEqual(merged, { merge: true, pr: 7, folder: 'radio', version: '1.1.0' });
+  assert.deepEqual(merged, { merge: true, pr: 7, folder: 'radio', version: '1.1.0', method: 'squash' });
 });
 
 test('decide refuses a new folder whose id another folder has', () => {
@@ -243,4 +243,141 @@ test('decide refuses a build whose findings cannot be read', () => {
 test('decide refuses root findings in a new folder too', () => {
   const facts_ = { master: null, folderOnMaster: false, commitLogins: [], storePlugin: null, findings: ['G2.shell.download'] };
   refused(facts_, 'The build has findings on what runs as root: G2.shell.download.');
+});
+
+const APP = 'store-app[bot]';
+const submission = (changes = {}) => ({ version: '1.1.0', pr: 7, createdPlugin: false, needsMaintainer: false, ...changes });
+const submitted = (changes = {}, versions = [{ version: '1.0.0', channel: 'beta' }, { version: '1.1.0', channel: 'pending' }]) => ({
+  id: 'radio',
+  versions,
+  submission: submission(changes),
+});
+const storeFacts = (changes = {}) => ({
+  prs: [{ number: 7, draft: false, user: { login: APP } }],
+  author: APP,
+  commitLogins: ['ann'],
+  permission: 'none',
+  fromStore: true,
+  storePlugin: submitted(),
+  ...changes,
+});
+const NO_SUBMISSION = 'The store holds no submission of radio 1.1.0; a maintainer must merge.';
+const NEEDS_MAINTAINER = 'The first submission of a plugin already in the repository waits for a maintainer.';
+
+test('decide merges a store submission with a pending version by rebase, without the authorship rule', () => {
+  assert.deepEqual(decide(facts(storeFacts())), { merge: true, pr: 7, folder: 'radio', version: '1.1.0', method: 'rebase' });
+});
+
+test('decide applies the authorship rule to the same pull request when it is not from the store', () => {
+  refused(storeFacts({ fromStore: false }), `${APP} has no merged commit in radio and no write access.`);
+});
+
+test('decide treats only fromStore true as a store submission', () => {
+  refused(storeFacts({ fromStore: 'true' }), `${APP} has no merged commit in radio and no write access.`);
+});
+
+test('decide refuses a store submission that waits for a maintainer', () => {
+  refused(storeFacts({ storePlugin: submitted({ needsMaintainer: true }) }), NEEDS_MAINTAINER);
+});
+
+test('decide refuses a store submission when the store holds no submission of that version', () => {
+  refused(storeFacts({ storePlugin: null }), NO_SUBMISSION);
+  refused(storeFacts({ storePlugin: { id: 'radio', versions: [{ version: '1.1.0', channel: 'pending' }] } }), NO_SUBMISSION);
+  refused(storeFacts({ storePlugin: { ...submitted(), submission: null } }), NO_SUBMISSION);
+  refused(storeFacts({ storePlugin: submitted({ version: '1.2.0' }) }), NO_SUBMISSION);
+  refused(storeFacts({ storePlugin: submitted({ needsMaintainer: 'false' }) }), NO_SUBMISSION);
+  refused(storeFacts({ storePlugin: submitted({ needsMaintainer: undefined }) }), NO_SUBMISSION);
+});
+
+test('decide refuses a store submission without a pending version equal to the head', () => {
+  refused(storeFacts({ storePlugin: submitted({}, [{ version: '1.0.0', channel: 'beta' }, { version: '1.2.0', channel: 'pending' }]) }), NO_SUBMISSION);
+  refused(storeFacts({ storePlugin: submitted({}, [{ version: '1.0.0', channel: 'beta' }, { version: '1.1.0', channel: 'beta' }]) }), NO_SUBMISSION);
+  refused(storeFacts({ storePlugin: submitted({}, []) }), NO_SUBMISSION);
+});
+
+test('decide refuses a store submission when the store did not answer, before reading the submission', () => {
+  refused(storeFacts({ store: 'error', storePlugin: null }), 'The store did not answer; a maintainer can merge by hand.');
+});
+
+test('decide merges a new folder whose plugin the store submission created', () => {
+  const merged = decide(facts(storeFacts({ master: null, folderOnMaster: false, storePlugin: submitted({ createdPlugin: true }, [{ version: '1.1.0', channel: 'pending' }]) })));
+  assert.deepEqual(merged, { merge: true, pr: 7, folder: 'radio', version: '1.1.0', method: 'rebase' });
+});
+
+test('decide refuses a new folder from the store whose plugin the submission did not create', () => {
+  refused(storeFacts({ master: null, folderOnMaster: false }), 'The plugin id radio is already used.');
+});
+
+test('decide refuses a new folder from the store whose id another folder has', () => {
+  const storePlugin = submitted({ createdPlugin: true }, [{ version: '1.1.0', channel: 'pending' }]);
+  refused(storeFacts({ master: null, folderOnMaster: false, idTaken: true, storePlugin }), 'The plugin id radio is already used.');
+});
+
+test('decide refuses a new folder not from the store even when a submission created the plugin', () => {
+  const storePlugin = submitted({ createdPlugin: true }, [{ version: '1.1.0', channel: 'pending' }]);
+  refused({ master: null, folderOnMaster: false, storePlugin }, 'The plugin id radio is already used.');
+});
+
+test('decide keeps the other rules for a store submission', () => {
+  refused(storeFacts({ artifacts: ['radio-armhf'] }), 'The CI did not build radio for amd64.');
+  refused(storeFacts({ findings: ['G2.shell.sudoers'] }), 'The build has findings on what runs as root: G2.shell.sudoers.');
+  refused(storeFacts({ files: [{ filename: 'radio/a.js' }, { filename: 'other/b.js' }] }), TWO_FOLDERS);
+  const head = { id: 'radio2', version: '1.1.0', arches: ['armhf', 'amd64'], missing: [] };
+  refused(storeFacts({ head }), 'The plugin id changed from radio to radio2.');
+  const older = { id: 'radio', version: '1.0.0', arches: ['armhf', 'amd64'], missing: [] };
+  const storePlugin = { id: 'radio', versions: [{ version: '1.0.0', channel: 'pending' }], submission: submission({ version: '1.0.0' }) };
+  refused(storeFacts({ head: older, storePlugin }), 'Version 1.0.0 is not greater than 1.0.0.');
+});
+
+test('decide refuses a store submission whose version is not above a beta one in the store', () => {
+  const versions = [{ version: '1.2.0', channel: 'beta' }, { version: '1.1.0', channel: 'pending' }];
+  refused(storeFacts({ storePlugin: submitted({}, versions) }), 'Version 1.1.0 is not greater than 1.2.0 in the store.');
+});
+
+test('decide does not count a pending store version as already in the store, for any pull request', () => {
+  const storePlugin = { id: 'radio', versions: [{ version: '1.0.0', channel: 'beta' }, { version: '1.1.0', channel: 'pending' }] };
+  assert.deepEqual(decide(facts({ storePlugin })), { merge: true, pr: 7, folder: 'radio', version: '1.1.0', method: 'squash' });
+});
+
+test('decide does not count a pending store version as the newest', () => {
+  const storePlugin = { id: 'radio', versions: [{ version: '1.0.0', channel: 'beta' }, { version: '1.2.0', channel: 'pending' }] };
+  assert.equal(decide(facts({ storePlugin })).merge, true);
+});
+
+test('decide still refuses a version the store holds as beta or stable', () => {
+  for (const channel of ['beta', 'stable']) {
+    refused({ storePlugin: { versions: [{ version: '1.1.0', channel }] } }, 'Version 1.1.0 is already in the store.');
+  }
+});
+
+const storePr = (changes = {}) => ({ user: { login: APP }, head: { ref: 'submit/radio', repo: { full_name: 'volumio/sources' } }, ...changes });
+const STORE_ENV = { folder: 'radio', storeAppLogin: APP, repository: 'volumio/sources' };
+
+test('isFromStore is true for the store app, from submit/<folder>, in the same repository', () => {
+  assert.equal(isFromStore({ pr: storePr(), ...STORE_ENV }), true);
+});
+
+test('isFromStore is false for another login', () => {
+  assert.equal(isFromStore({ pr: storePr({ user: { login: 'ann' } }), ...STORE_ENV }), false);
+});
+
+test('isFromStore is false for a branch not named submit/<folder>', () => {
+  for (const ref of ['submit/other', 'radio', 'submit/radio/x', 'feature/submit/radio']) {
+    assert.equal(isFromStore({ pr: storePr({ head: { ref, repo: { full_name: 'volumio/sources' } } }), ...STORE_ENV }), false);
+  }
+});
+
+test('isFromStore is false for a branch in a fork', () => {
+  assert.equal(isFromStore({ pr: storePr({ head: { ref: 'submit/radio', repo: { full_name: 'ann/sources' } } }), ...STORE_ENV }), false);
+  assert.equal(isFromStore({ pr: storePr({ head: { ref: 'submit/radio', repo: null } }), ...STORE_ENV }), false);
+});
+
+test('isFromStore is false when the store app login is not set', () => {
+  assert.equal(isFromStore({ pr: storePr(), ...STORE_ENV, storeAppLogin: undefined }), false);
+  assert.equal(isFromStore({ pr: storePr(), ...STORE_ENV, storeAppLogin: '' }), false);
+  assert.equal(isFromStore({ pr: storePr({ user: { login: '' } }), ...STORE_ENV, storeAppLogin: '' }), false);
+});
+
+test('isFromStore is false when the repository is not known', () => {
+  assert.equal(isFromStore({ pr: storePr({ head: { ref: 'submit/radio', repo: {} } }), ...STORE_ENV, repository: undefined }), false);
 });

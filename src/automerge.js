@@ -65,8 +65,23 @@ const notBuilt = (folder, head, artifacts) => {
     : null;
 };
 
-const idReason = ({ head, master, folderOnMaster, idTaken, storePlugin }) => {
-  if (folderOnMaster === false) return idTaken || storePlugin !== null ? `The plugin id ${head.id} is already used.` : null;
+export const isFromStore = ({ pr, folder, storeAppLogin, repository }) => Boolean(storeAppLogin) && Boolean(repository)
+  && pr?.user?.login === storeAppLogin && pr?.head?.ref === `submit/${folder}` && pr?.head?.repo?.full_name === repository;
+
+const submissionReason = (folder, { head, storePlugin }) => {
+  const submission = storePlugin?.submission;
+  const isPending = arrayOf(storePlugin?.versions).some((v) => v?.version === head.version && v.channel === 'pending');
+  if (!submission || submission.version !== head.version || typeof submission.needsMaintainer !== 'boolean' || !isPending) {
+    return `The store holds no submission of ${folder} ${head.version}; a maintainer must merge.`;
+  }
+  return submission.needsMaintainer ? 'The first submission of a plugin already in the repository waits for a maintainer.' : null;
+};
+
+const idReason = ({ head, master, folderOnMaster, idTaken, storePlugin, fromStore }) => {
+  if (folderOnMaster === false) {
+    const isCreatedBySubmission = fromStore === true && storePlugin?.submission?.createdPlugin === true && storePlugin.submission.version === head.version;
+    return idTaken || (storePlugin !== null && !isCreatedBySubmission) ? `The plugin id ${head.id} is already used.` : null;
+  }
   return head.id === master.id ? null : `The plugin id changed from ${master.id} to ${head.id}.`;
 };
 
@@ -76,7 +91,7 @@ const versionReason = ({ head, master, storePlugin }) => {
   if (master !== null && !(semver.valid(master.version) && semver.gt(version, master.version))) {
     return `Version ${version} is not greater than ${master.version}.`;
   }
-  const stored = (storePlugin?.versions ?? []).map((v) => v.version).filter((v) => semver.valid(v));
+  const stored = (storePlugin?.versions ?? []).filter((v) => v.channel !== 'pending').map((v) => v.version).filter((v) => semver.valid(v));
   if (stored.some((v) => semver.eq(v, version))) return `Version ${version} is already in the store.`;
   const [newest] = semver.rsort([...stored]);
   return newest !== undefined && !semver.gt(version, newest) ? `Version ${version} is not greater than ${newest} in the store.` : null;
@@ -84,6 +99,7 @@ const versionReason = ({ head, master, storePlugin }) => {
 
 export function decide(facts) {
   const { prs, files, changedFiles, head, master, folderOnMaster, artifacts, author, commitLogins, findings, permission, store } = facts;
+  const fromStore = facts.fromStore === true;
   if (prs.length === 1 && prs[0].draft) return { merge: false, pr: prs[0].number, reason: 'The pull request is a draft.', isDraft: true };
   if (prs.length !== 1) return { merge: false, reason: 'No single open pull request for this commit.' };
   const pr = prs[0].number;
@@ -97,10 +113,10 @@ export function decide(facts) {
   if (!Array.isArray(findings)) return refuse(pr, 'The findings of the build cannot be read.');
   const root = [...new Set(findings.filter((rule) => ROOT_RULES.includes(rule)))];
   if (root.length > 0) return refuse(pr, `The build has findings on what runs as root: ${root.join(', ')}.`);
-  if (folderOnMaster !== false && !commitLogins.includes(author) && !WRITE_ACCESS.includes(permission)) {
+  if (!fromStore && folderOnMaster !== false && !commitLogins.includes(author) && !WRITE_ACCESS.includes(permission)) {
     return refuse(pr, `${author} has no merged commit in ${folder} and no write access.`);
   }
   if (store === 'error') return refuse(pr, 'The store did not answer; a maintainer can merge by hand.');
-  const reason = idReason(facts) ?? versionReason(facts);
-  return reason ? refuse(pr, reason) : { merge: true, pr, folder, version: head.version };
+  const reason = (fromStore ? submissionReason(folder, facts) : null) ?? idReason(facts) ?? versionReason(facts);
+  return reason ? refuse(pr, reason) : { merge: true, pr, folder, version: head.version, method: fromStore ? 'rebase' : 'squash' };
 }
