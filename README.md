@@ -62,7 +62,7 @@ A plugin already on the device is updated, keeping its settings. Then the device
 npx --package=@volumio/plugin-sdk volumio-plugin submit [plugin-dir]
 ```
 
-`volumio-plugin submit` runs `check`, scans every file it sends for secrets, zips the plugin's source without the files git ignores, `node_modules`, `.git`, `.github`, `.npmrc`, `.env` files, zips, `dist-plugin` and editor files (`.DS_Store`, `.vscode`, `.idea`, `.claude`), and sends it to the store, as `volumio plugin submit` does on a device. It asks for your MyVolumio email and password, or reads them from `VOLUMIO_STORE_EMAIL` and `VOLUMIO_STORE_PASSWORD`. The store opens the pull request, and `submit` prints its address. For now, also set `VOLUMIO_STORE_API_KEY`: `submit` cannot sign in without it.
+`volumio-plugin submit` runs `check`, scans every file it sends for secrets, zips the plugin's source without the files git ignores, `node_modules`, `.git`, `.github`, `.npmrc`, `.env` files, zips, `dist-plugin` and editor files (`.DS_Store`, `.vscode`, `.idea`, `.claude`), and sends it to the store, as `volumio plugin submit` does on a device. It asks for your MyVolumio email and password, or reads them from `VOLUMIO_STORE_EMAIL` and `VOLUMIO_STORE_PASSWORD`. The store opens the pull request, and `submit` prints its address.
 
 ## Function registry
 

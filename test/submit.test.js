@@ -7,13 +7,13 @@ import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { initPlugin } from '../src/init.js';
-import { MYVOLUMIO_WEB_API_KEY, STORE_URL, storeLogin } from '../src/store.js';
+import { STORE_URL, storeSignIn } from '../src/store.js';
 import { submit, submitRecord, terminalPrompt } from '../src/submit.js';
 
 const CLI = fileURLToPath(new URL('../bin/volumio-plugin.js', import.meta.url));
 const FUNCTION = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8'))[0].id;
 const PASSWORD = 'pw-s3cret-value';
-const ENV = { VOLUMIO_STORE_API_KEY: 'K', VOLUMIO_STORE_EMAIL: 'dev@example.com', VOLUMIO_STORE_PASSWORD: PASSWORD };
+const ENV = { VOLUMIO_STORE_EMAIL: 'dev@example.com', VOLUMIO_STORE_PASSWORD: PASSWORD };
 const TODAY = new Date(2026, 11, 18);
 const PR = 'https://github.com/example/plugins/pull/7';
 const GAP = 'Not checked here as the Volumio build does: gitleaks is not installed\n';
@@ -96,70 +96,59 @@ test('a check warning goes to stderr as check prints it, and does not stop it', 
   assert.deepEqual(steps(f.calls), ['zip', 'login', 'store', 'post', 'upload']);
 });
 
-test('without an API key it stops before any call', async () => {
-  assert.equal(MYVOLUMIO_WEB_API_KEY, '');
-  const f = fakes();
-  const { VOLUMIO_STORE_API_KEY, ...env } = ENV;
-  await assert.rejects(submit({ dir: plugin(), ...f, env }), { message: 'Set VOLUMIO_STORE_API_KEY' });
-  assert.deepEqual(steps(f.calls).filter((s) => s !== 'zip'), []);
-});
-
 test('a failed login sends nothing to the store', async () => {
-  const f = fakes({ loginError: new Error('store POST /accounts:signInWithPassword: HTTP 400') });
-  await assert.rejects(submit({ dir: plugin(), ...f, env: ENV }), /signInWithPassword: HTTP 400/);
+  const f = fakes({ loginError: new Error('store login: no token') });
+  await assert.rejects(submit({ dir: plugin(), ...f, env: ENV }), /store login: no token/);
   assert.deepEqual(steps(f.calls), ['zip', 'login']);
 });
 
-test('a failed sign-in says what went wrong, and never echoes the answer', async () => {
-  const CHECK = 'MyVolumio sign-in failed: check the email and password';
-  const KEY = 'VOLUMIO_STORE_API_KEY is not valid';
-  const cases = [
-    [400, 'INVALID_LOGIN_CREDENTIALS', CHECK],
-    [400, 'INVALID_PASSWORD', CHECK],
-    [400, 'EMAIL_NOT_FOUND', CHECK],
-    [400, 'USER_DISABLED', 'This MyVolumio account is disabled'],
-    [400, 'TOO_MANY_ATTEMPTS_TRY_LATER : Access to this account has been temporarily disabled MARKER', 'Too many sign-in attempts; try again later'],
-    [400, 'API key not valid. Please pass a valid API key. MARKER', KEY],
-    [400, 'API_KEY_INVALID', KEY],
-    [403, 'Requests from this referer are blocked. MARKER', KEY],
-    [400, 'SOMETHING_ELSE MARKER', 'store POST /accounts:signInWithPassword: HTTP 400'],
-  ];
-  const dir = plugin();
-  for (const [status, message, expected] of cases) {
+const STORE_ERRORS = [
+  [401, 'MyVolumio sign-in failed: check the email and password'],
+  [403, 'This MyVolumio account is disabled'],
+  [429, 'Too many sign-in attempts; try again later'],
+];
+
+test('a store sign-in refusal rejects with exactly the store message, and sends no record and no upload', async () => {
+  for (const [status, message] of STORE_ERRORS) {
     const { login, ...f } = fakes();
-    const fetch = async () => new Response(JSON.stringify({ error: { code: status, message } }), { status });
-    await assert.rejects(submit({ dir, ...f, login: (credentials) => storeLogin({ ...credentials, fetch }), env: ENV }), (error) => {
-      assert.equal(error.message, expected, message);
-      assert.doesNotMatch(error.message, /MARKER/);
+    const requests = [];
+    const fetch = async (url, init) => {
+      requests.push([String(url), init]);
+      return new Response(JSON.stringify(message), { status });
+    };
+    await assert.rejects(submit({ dir: plugin(), ...f, login: (credentials) => storeSignIn({ ...credentials, fetch }), env: ENV }), (error) => {
+      assert.equal(error.message, message);
+      assert.equal(error.status, status);
+      assert.doesNotMatch(error.message, /s3cret/);
       return true;
     });
+    assert.deepEqual(requests.map(([url]) => url), [`${STORE_URL}/pluginsv2/login`]);
     assert.ok(!steps(f.calls).includes('store'));
   }
 });
 
-test('a refused API key names VOLUMIO_STORE_API_KEY when it is set, and the SDK otherwise', async () => {
-  const SDK_KEY = "The MyVolumio sign-in refused the SDK's key; update @volumio/plugin-sdk";
-  const { VOLUMIO_STORE_API_KEY, ...withoutKey } = ENV;
-  const dir = plugin();
-  for (const [status, message] of [[400, 'API_KEY_INVALID'], [400, 'API key not valid. Please pass a valid API key.'], [403, 'Requests from this referer are blocked.']]) {
-    for (const [env, apiKey, expected] of [[ENV, 'K', 'VOLUMIO_STORE_API_KEY is not valid'], [withoutKey, 'SDK-KEY', SDK_KEY]]) {
-      const { login, ...f } = fakes();
-      const fetch = async () => new Response(JSON.stringify({ error: { code: status, message } }), { status });
-      const used = [];
-      const signIn = (credentials) => {
-        used.push(credentials.apiKey);
-        return storeLogin({ ...credentials, fetch });
-      };
-      await assert.rejects(submit({ dir, ...f, sdkKey: 'SDK-KEY', login: signIn, env }), { message: expected });
-      assert.deepEqual(used, [apiKey]);
-    }
-  }
-});
-
-test('a failed custom token keeps its message, even with HTTP 403', async () => {
-  const { login, ...f } = fakes();
-  const fetch = async (url) => (String(url).includes('signInWithPassword') ? new Response(JSON.stringify({ idToken: 'ID' })) : new Response('Forbidden', { status: 403 }));
-  await assert.rejects(submit({ dir: plugin(), ...f, login: (credentials) => storeLogin({ ...credentials, fetch }), env: ENV }), { message: 'store GET /api/v1/getCustomToken: HTTP 403' });
+test('submit signs in through the store, never reads VOLUMIO_STORE_API_KEY, and the password is only in the login body', async () => {
+  const { login, store, ...f } = fakes();
+  const requests = [];
+  const fetch = async (url, init) => {
+    requests.push([String(url), init]);
+    assert.equal(String(url), 'http://localhost:5001/pluginsv2/login');
+    return new Response(JSON.stringify({ token: 'TOKEN' }));
+  };
+  let keyRead = false;
+  const env = new Proxy({ ...ENV, VOLUMIO_STORE_URL: 'http://localhost:5001' }, {
+    get(target, name) {
+      if (name === 'VOLUMIO_STORE_API_KEY') keyRead = true;
+      return target[name];
+    },
+  });
+  await submit({ dir: plugin(), ...f, store, login: (credentials) => storeSignIn({ ...credentials, fetch }), env });
+  assert.equal(keyRead, false);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0][1].body, JSON.stringify({ email: 'dev@example.com', password: PASSWORD }));
+  assert.deepEqual(f.calls.find(([s]) => s === 'store')[1], { token: 'TOKEN', url: 'http://localhost:5001' });
+  assert.doesNotMatch(JSON.stringify(f.calls.filter(([s]) => s !== 'login')), /s3cret/);
+  assert.doesNotMatch(f.warned.join(''), /s3cret/);
 });
 
 test('a refused post sends nothing more and surfaces the store message', async () => {
@@ -187,7 +176,7 @@ test('the env credentials skip the prompt, and the store URL comes from the env 
   const f = fakes();
   await submit({ dir: plugin(), ...f, env: ENV });
   assert.ok(!steps(f.calls).includes('prompt'));
-  assert.deepEqual(f.calls.find(([s]) => s === 'login')[1], { apiKey: 'K', email: 'dev@example.com', password: PASSWORD });
+  assert.deepEqual(f.calls.find(([s]) => s === 'login')[1], { url: STORE_URL, email: 'dev@example.com', password: PASSWORD });
   assert.deepEqual(f.calls.find(([s]) => s === 'store')[1], { token: 'TOKEN', url: STORE_URL });
   const other = fakes();
   await submit({ dir: plugin(), ...other, env: { ...ENV, VOLUMIO_STORE_URL: 'http://localhost:5001' } });
@@ -196,12 +185,12 @@ test('the env credentials skip the prompt, and the store URL comes from the env 
 
 test('without the env credentials it asks for them, the password hidden', async () => {
   const f = fakes({ answers: ['typed@example.com', 'typed-pw'] });
-  await submit({ dir: plugin(), ...f, env: { VOLUMIO_STORE_API_KEY: 'K' } });
+  await submit({ dir: plugin(), ...f, env: {} });
   const prompts = f.calls.filter(([s]) => s === 'prompt');
   assert.equal(prompts.length, 2);
   assert.ok(!prompts[0][2]?.hidden);
   assert.equal(prompts[1][2]?.hidden, true);
-  assert.deepEqual(f.calls.find(([s]) => s === 'login')[1], { apiKey: 'K', email: 'typed@example.com', password: 'typed-pw' });
+  assert.deepEqual(f.calls.find(([s]) => s === 'login')[1], { url: STORE_URL, email: 'typed@example.com', password: 'typed-pw' });
 });
 
 test('the record has every field volumio plugin submit sends, and author without an email', async () => {
@@ -414,8 +403,7 @@ globalThis.fetch = async (url) => {
 `;
 
 const OK_REPLIES = {
-  '/v1/accounts:signInWithPassword': { body: { idToken: 'ID' } },
-  '/api/v1/getCustomToken': { body: 'TOKEN' },
+  '/pluginsv2/login': { body: { token: 'TOKEN' } },
   '/pluginsv2/plugin': { body: true },
   '/pluginsv2/plugin/upload/': { body: { pr: PR } },
 };
@@ -448,20 +436,20 @@ test('the CLI exits 1 with ✖ and the store message when the store refuses', ()
 });
 
 test('the CLI never prints the password, even when the sign-in fails', () => {
-  for (const replies of [OK_REPLIES, { ...OK_REPLIES, '/v1/accounts:signInWithPassword': { status: 400, body: { error: { message: PASSWORD } } } }]) {
+  for (const replies of [OK_REPLIES, { ...OK_REPLIES, '/pluginsv2/login': { status: 401, body: JSON.stringify('MyVolumio sign-in failed: check the email and password') } }]) {
     const run = cli(plugin(), replies);
     assert.doesNotMatch(run.stdout + run.stderr, /s3cret/);
   }
 });
 
 test('the CLI says a wrong password plainly', () => {
-  const run = cli(plugin(), { ...OK_REPLIES, '/v1/accounts:signInWithPassword': { status: 400, body: { error: { code: 400, message: 'INVALID_LOGIN_CREDENTIALS' } } } });
+  const run = cli(plugin(), { ...OK_REPLIES, '/pluginsv2/login': { status: 401, body: JSON.stringify('MyVolumio sign-in failed: check the email and password') } });
   assert.equal(run.status, 1);
   assert.equal(run.stderr, `${GAP}✖ MyVolumio sign-in failed: check the email and password\n`);
 });
 
 test('the CLI without a terminal and without the env credentials says how to set them', () => {
-  const run = cli(plugin(), OK_REPLIES, { VOLUMIO_STORE_API_KEY: 'K' });
+  const run = cli(plugin(), OK_REPLIES, {});
   assert.equal(run.status, 1);
   assert.equal(run.stderr, `${GAP}✖ Set VOLUMIO_STORE_EMAIL and VOLUMIO_STORE_PASSWORD, or run in a terminal\n`);
 });

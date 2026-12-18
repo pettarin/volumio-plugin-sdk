@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 
 export const STORE_URL = 'https://plugins.volumio.workers.dev';
-export const MYVOLUMIO_WEB_API_KEY = '';
 
 const SIGN_IN_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword';
 const CUSTOM_TOKEN_URL = 'https://us-central1-myvolumio.cloudfunctions.net/api/v1/getCustomToken';
@@ -46,6 +45,21 @@ export async function storeLogin({ apiKey, email, password, fetch = globalThis.f
   const body = (await custom.text()).trim();
   const token = body.length > 1 && body.startsWith('"') && body.endsWith('"') ? body.slice(1, -1) : body;
   if (!token || token.startsWith('Error:')) throw new Error('store login: no custom token');
+  return token;
+}
+
+export async function storeSignIn({ url, email, password, fetch = globalThis.fetch }) {
+  const response = await fetch(`${url}/pluginsv2/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!response.ok) {
+    const message = messageOf(await bodyOf(response));
+    throw Object.assign(message ? new Error(message) : fail('POST', '/pluginsv2/login', response.status), { status: response.status });
+  }
+  const { token } = await bodyOf(response);
+  if (typeof token !== 'string' || !token) throw new Error('store login: no token');
   return token;
 }
 

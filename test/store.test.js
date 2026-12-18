@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { STORE_URL, storeClient, storeLogin } from '../src/store.js';
+import { STORE_URL, storeClient, storeLogin, storeSignIn } from '../src/store.js';
 
 const SIGN_IN = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=K';
 const CUSTOM_TOKEN = 'https://us-central1-myvolumio.cloudfunctions.net/api/v1/getCustomToken?idToken=ID';
@@ -169,4 +169,30 @@ test('a failed sign-in carries the Identity Toolkit code and its status, never t
     assert.equal(error.code, undefined);
     return true;
   });
+});
+
+test('storeSignIn posts the credentials as JSON to the store and returns the token', async () => {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push([url, init]);
+    return new Response(JSON.stringify({ token: 'TOKEN' }));
+  };
+  assert.equal(await storeSignIn({ url: 'http://store.test', email: 'e@x.io', password: 'secret', fetch }), 'TOKEN');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'http://store.test/pluginsv2/login');
+  assert.equal(calls[0][1].method, 'POST');
+  assert.deepEqual(calls[0][1].headers, { 'Content-Type': 'application/json' });
+  assert.deepEqual(JSON.parse(calls[0][1].body), { email: 'e@x.io', password: 'secret' });
+});
+
+test('storeSignIn throws the store message with the status, or the HTTP text without one', async () => {
+  const answer = (status, body) => storeSignIn({ url: 'http://store.test', email: 'e', password: 'p', fetch: async () => new Response(body, { status }) });
+  await assert.rejects(answer(401, JSON.stringify('MyVolumio did not answer')), { message: 'MyVolumio did not answer', status: 401 });
+  await assert.rejects(answer(502, ''), { message: 'store POST /pluginsv2/login: HTTP 502', status: 502 });
+});
+
+test('storeSignIn refuses an answer without a token', async () => {
+  for (const body of [{}, { token: '' }, { token: 5 }]) {
+    await assert.rejects(storeSignIn({ url: 'http://store.test', email: 'e', password: 'p', fetch: async () => new Response(JSON.stringify(body)) }), { message: 'store login: no token' });
+  }
 });

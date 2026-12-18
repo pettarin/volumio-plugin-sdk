@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
 import { check, findingLines, load } from './check.js';
 import { secretFindings } from './g2/secrets.js';
-import { MYVOLUMIO_WEB_API_KEY, STORE_URL, storeClient, storeLogin } from './store.js';
+import { STORE_URL, storeClient, storeSignIn } from './store.js';
 import { notRunHere, toolGaps } from './tools.js';
 
 const SKIPPED = new Set(['node_modules', '.git', 'dist-plugin', '.github', '.npmrc', '.DS_Store', '.vscode', '.idea', '.claude']);
@@ -88,26 +88,10 @@ const withStoreMessage = (error) => {
   throw error?.detail ? new Error(error.detail) : error;
 };
 
-const SIGN_IN_FAILED = 'MyVolumio sign-in failed: check the email and password';
-const API_KEY_NOT_VALID = 'VOLUMIO_STORE_API_KEY is not valid';
-const SDK_KEY_REFUSED = "The MyVolumio sign-in refused the SDK's key; update @volumio/plugin-sdk";
-const SIGN_IN_MESSAGES = new Map([
-  ['INVALID_LOGIN_CREDENTIALS', SIGN_IN_FAILED],
-  ['INVALID_PASSWORD', SIGN_IN_FAILED],
-  ['EMAIL_NOT_FOUND', SIGN_IN_FAILED],
-  ['USER_DISABLED', 'This MyVolumio account is disabled'],
-  ['TOO_MANY_ATTEMPTS_TRY_LATER', 'Too many sign-in attempts; try again later'],
-]);
-
-const withSignInMessage = (keyMessage) => (error) => {
-  const message = SIGN_IN_MESSAGES.get(error?.code) ?? (error?.code === 'API_KEY_INVALID' || error?.status === 403 ? keyMessage : undefined);
-  throw message ? new Error(message) : error;
-};
-
 const isError = (f) => f.severity === 'error';
 const findingsError = (findings) => new Error(`Fix the findings first:\n${findingLines(findings).join('\n')}`);
 
-export async function submit({ dir, store = storeClient, login = storeLogin, prompt = terminalPrompt(), uuid = randomUUID, today = new Date(), zip = zipSource, secrets = secretFindings, warn = (text) => process.stderr.write(text), env = process.env, sdkKey = MYVOLUMIO_WEB_API_KEY }) {
+export async function submit({ dir, store = storeClient, login = storeSignIn, prompt = terminalPrompt(), uuid = randomUUID, today = new Date(), zip = zipSource, secrets = secretFindings, warn = (text) => process.stderr.write(text), env = process.env }) {
   const checked = check(dir);
   if (checked.source === 'package.json') throw new Error('volumio-plugin submit needs a volumio-plugin.json');
   if (checked.packageJsonWritten) warn(`${join(dir, 'package.json')} updated from volumio-plugin.json\n`);
@@ -124,12 +108,11 @@ export async function submit({ dir, store = storeClient, login = storeLogin, pro
   try {
     const zipPath = join(out, fileName);
     zip(dir, zipPath, files);
-    const apiKey = env.VOLUMIO_STORE_API_KEY || sdkKey;
-    if (!apiKey) throw new Error('Set VOLUMIO_STORE_API_KEY');
+    const url = env.VOLUMIO_STORE_URL || STORE_URL;
     const email = env.VOLUMIO_STORE_EMAIL || (await prompt('MyVolumio email: '));
     const password = env.VOLUMIO_STORE_PASSWORD || (await prompt('MyVolumio password: ', { hidden: true }));
-    const token = await login({ apiKey, email, password }).catch(withSignInMessage(env.VOLUMIO_STORE_API_KEY ? API_KEY_NOT_VALID : SDK_KEY_REFUSED));
-    const client = store({ token, url: env.VOLUMIO_STORE_URL || STORE_URL });
+    const token = await login({ url, email, password });
+    const client = store({ token, url });
     await client.post(submitRecord(pkg, manifest, { fileName, today })).catch(withStoreMessage);
     const answer = await client.upload(zipPath, fileName).catch(withStoreMessage);
     return { id: pkg.name, version: pkg.version, ...(answer?.pr && { pr: answer.pr }) };
