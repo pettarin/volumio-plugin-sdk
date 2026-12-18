@@ -14,6 +14,12 @@ const DYNAMIC = JSON.parse(readFileSync(new URL('../registry/dynamic-binaries.js
 /** A finding at the severity its rule has: src/severity.js decides. */
 const finding = (rule, message, fix, path) => ({ rule, severity: severityFor(rule), message, ...(fix && { fix }), ...(path && { path }) });
 
+export const findingLines = (findings) =>
+  findings.flatMap((f) => [
+    `  ${f.severity.padEnd(7)} ${f.rule}  ${f.file ? `${f.file}${f.line ? `:${f.line}` : ''}  ` : ''}${f.message}`,
+    ...(f.fix ? [`        fix: ${f.fix}`] : []),
+  ]);
+
 export const binariesOf = (manifest) =>
   (Array.isArray(manifest?.system?.binaries) ? manifest.system.binaries : []).filter((b) => typeof b?.path === 'string');
 

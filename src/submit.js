@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
-import { check, load } from './check.js';
+import { check, findingLines, load } from './check.js';
+import { secretFindings } from './g2/secrets.js';
 import { MYVOLUMIO_WEB_API_KEY, STORE_URL, storeClient, storeLogin } from './store.js';
+import { notRunHere, toolGaps } from './tools.js';
 
-const SKIPPED_DIRS = new Set(['node_modules', '.git', 'dist-plugin']);
-const skipped = (name) => SKIPPED_DIRS.has(name) || name.startsWith('.env') || name.endsWith('.zip');
+const SKIPPED = new Set(['node_modules', '.git', 'dist-plugin', '.github', '.npmrc', '.DS_Store', '.vscode', '.idea']);
+const skipped = (name) => SKIPPED.has(name) || name.startsWith('.env') || name.endsWith('.zip');
 
 const sourceFiles = (root, rel = '') =>
   readdirSync(join(root, rel), { withFileTypes: true }).flatMap((e) => {
@@ -19,8 +21,8 @@ const sourceFiles = (root, rel = '') =>
     return e.isFile() ? [path] : [];
   });
 
-export const zipSource = (dir, target) => {
-  const result = spawnSync('zip', ['-X', '-q', target, '-@'], { cwd: dir, input: sourceFiles(dir).sort().join('\n') });
+export const zipSource = (dir, target, files = sourceFiles(dir).sort()) => {
+  const result = spawnSync('zip', ['-X', '-q', target, '-@'], { cwd: dir, input: files.join('\n') });
   if (result.error || result.status !== 0) throw new Error(`zip failed: ${result.error?.message ?? result.stderr}`);
 };
 
@@ -77,17 +79,25 @@ const withStoreMessage = (error) => {
   throw error?.detail ? new Error(error.detail) : error;
 };
 
-const findingLine = (f) => `  ${f.rule}  ${f.file ? `${f.file}${f.line ? `:${f.line}` : ''}  ` : ''}${f.message}`;
+const isError = (f) => f.severity === 'error';
+const findingsError = (findings) => new Error(`Fix the findings first:\n${findingLines(findings).join('\n')}`);
 
-export async function submit({ dir, store = storeClient, login = storeLogin, prompt = terminalPrompt(), uuid = randomUUID, today = new Date(), zip = zipSource, env = process.env }) {
-  const errors = check(dir).findings.filter((f) => f.severity === 'error');
-  if (errors.length) throw new Error(`Fix the findings first:\n${errors.map(findingLine).join('\n')}`);
+export async function submit({ dir, store = storeClient, login = storeLogin, prompt = terminalPrompt(), uuid = randomUUID, today = new Date(), zip = zipSource, secrets = secretFindings, warn = (text) => process.stderr.write(text), env = process.env }) {
+  const checked = check(dir);
+  if (checked.packageJsonWritten) warn(`${join(dir, 'package.json')} updated from volumio-plugin.json\n`);
+  if (checked.findings.some(isError)) throw findingsError(checked.findings.filter(isError));
+  const files = sourceFiles(dir).sort();
+  const found = secrets(dir, files);
+  const warnings = found.filter((f) => !isError(f));
+  if (warnings.length) warn(`${findingLines(warnings).join('\n')}\n`);
+  warn(notRunHere(toolGaps().filter((gap) => gap.startsWith('gitleaks '))));
+  if (found.some(isError)) throw findingsError(found.filter(isError));
   const { pkg, manifest } = load(dir);
   const fileName = `${uuid()}.zip`;
   const out = mkdtempSync(join(tmpdir(), 'volumio-submit-'));
   try {
     const zipPath = join(out, fileName);
-    zip(dir, zipPath);
+    zip(dir, zipPath, files);
     const apiKey = env.VOLUMIO_STORE_API_KEY || MYVOLUMIO_WEB_API_KEY;
     if (!apiKey) throw new Error('Set VOLUMIO_STORE_API_KEY');
     const email = env.VOLUMIO_STORE_EMAIL || (await prompt('MyVolumio email: '));

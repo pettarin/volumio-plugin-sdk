@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { initPlugin } from '../src/init.js';
@@ -16,6 +16,9 @@ const PASSWORD = 'pw-s3cret-value';
 const ENV = { VOLUMIO_STORE_API_KEY: 'K', VOLUMIO_STORE_EMAIL: 'dev@example.com', VOLUMIO_STORE_PASSWORD: PASSWORD };
 const TODAY = new Date(2026, 11, 18);
 const PR = 'https://github.com/example/plugins/pull/7';
+const GAP = 'Not checked here as the Volumio build does: gitleaks is not installed\n';
+const ZIP = spawnSync('which', ['zip'], { encoding: 'utf8' }).stdout.trim();
+const fakeToken = () => `ghp_${'a'.repeat(36)}`;
 
 const plugin = () => {
   const dir = join(mkdtempSync(join(tmpdir(), 'submit-test-')), 'plugin');
@@ -54,7 +57,9 @@ const fakes = ({ loginError, postError, uploadAnswer = true, answers = [] } = {}
     calls.push(['zip', { dir, target }]);
     writeFileSync(target, 'zip');
   };
-  return { calls, login, store, prompt, zip, uuid: () => 'u-1', today: TODAY };
+  const warned = [];
+  const warn = (text) => warned.push(text);
+  return { calls, warned, login, store, prompt, zip, warn, uuid: () => 'u-1', today: TODAY };
 };
 
 const steps = (calls) => calls.map(([step]) => step);
@@ -204,6 +209,72 @@ test('the zip holds the source without node_modules, .git, zips, .env files or d
   assert.deepEqual(entries.filter((e) => /(^|\/)(node_modules|\.git|dist-plugin)(\/|$)|(^|\/)\.env|\.zip$/.test(e)), []);
 });
 
+test('the zip leaves out CI workflows, npm settings and editor files, at any depth', async () => {
+  const dir = plugin();
+  for (const path of ['.github/workflows/ci.yml', '.npmrc', '.DS_Store', '.vscode/settings.json', '.idea/workspace.xml', 'lib/.DS_Store', 'lib/.npmrc', 'lib/.github/x.yml', 'lib/.vscode/a.json', 'lib/.idea/b.xml']) {
+    mkdirSync(join(dir, path, '..'), { recursive: true });
+    writeFileSync(join(dir, path), 'x\n');
+  }
+  const { zip, ...f } = fakes();
+  await submit({ dir, ...f, env: ENV });
+  const [, { entries }] = f.calls.find(([s]) => s === 'upload');
+  assert.ok(entries.includes('index.js'));
+  assert.deepEqual(entries.filter((e) => /(^|\/)(\.github|\.vscode|\.idea)\/|(^|\/)(\.npmrc|\.DS_Store)$/.test(e)), []);
+});
+
+test('a secret in a file check does not read, but submit sends, stops it before login', async () => {
+  const dir = plugin();
+  mkdirSync(join(dir, 'test', 'fixtures'), { recursive: true });
+  writeFileSync(join(dir, 'test', 'fixtures', 'creds.json'), `{"token": "${fakeToken()}"}\n`);
+  const f = fakes();
+  await assert.rejects(submit({ dir, ...f, env: ENV }), (error) => {
+    assert.match(error.message, /^Fix the findings first/);
+    assert.match(error.message, /\n {2}error {3}G2\.secret {2}test\/fixtures\/creds\.json:1 {2}a GitHub token in the package\n/);
+    assert.ok(!error.message.includes(fakeToken()));
+    return true;
+  });
+  assert.deepEqual(f.calls, []);
+});
+
+test('the secret scan reads the exact list of files the zip holds', async () => {
+  const dir = plugin();
+  mkdirSync(join(dir, 'test', 'fixtures'), { recursive: true });
+  writeFileSync(join(dir, 'test', 'fixtures', 'creds.json'), '{}\n');
+  writeFileSync(join(dir, '.npmrc'), 'x\n');
+  let scanned;
+  const secrets = (root, files) => {
+    scanned = files;
+    return files.includes('test/fixtures/creds.json')
+      ? [{ rule: 'G2.secret', severity: 'error', file: 'test/fixtures/creds.json', line: 1, message: 'a GitHub token in the package', fix: 'Remove it' }]
+      : [];
+  };
+  const f = fakes();
+  await assert.rejects(submit({ dir, ...f, secrets, env: ENV }), { message: 'Fix the findings first:\n  error   G2.secret  test/fixtures/creds.json:1  a GitHub token in the package\n        fix: Remove it' });
+  assert.deepEqual(f.calls, []);
+  assert.ok(scanned.includes('AGENTS.md'));
+  assert.ok(!scanned.includes('.npmrc'));
+  const { zip, ...g } = fakes();
+  await submit({ dir, ...g, secrets: (root, files) => { scanned = files; return []; }, env: ENV });
+  assert.deepEqual([...g.calls.find(([s]) => s === 'upload')[1].entries].sort(), [...scanned].sort());
+});
+
+test('a secret warning goes to stderr as check prints it, and does not stop it', async () => {
+  const warning = { rule: 'G2.secret.generic-api-key', severity: 'warning', file: 'index.js', line: 2, message: 'generic-api-key (gitleaks): a string that looks like a secret, in the package', fix: 'If it is a secret: remove it' };
+  const f = fakes();
+  assert.deepEqual(await submit({ dir: plugin(), ...f, secrets: () => [warning], env: ENV }), { id: 'my_radio', version: '0.1.0' });
+  assert.ok(f.warned.includes('  warning G2.secret.generic-api-key  index.js:2  generic-api-key (gitleaks): a string that looks like a secret, in the package\n        fix: If it is a secret: remove it\n'));
+});
+
+test('a package.json that check rewrote is said on stderr', async () => {
+  const dir = plugin();
+  const manifest = JSON.parse(readFileSync(join(dir, 'volumio-plugin.json'), 'utf8'));
+  writeFileSync(join(dir, 'volumio-plugin.json'), JSON.stringify({ ...manifest, changelog: 'Second release' }));
+  const f = fakes();
+  await submit({ dir, ...f, env: ENV });
+  assert.ok(f.warned.includes(`${join(dir, 'package.json')} updated from volumio-plugin.json\n`));
+  assert.equal(f.calls.find(([s]) => s === 'post')[1].changelog, 'Second release');
+});
+
 test('the terminal prompt hides the password and echoes the email', async () => {
   const ask = async (hidden, typed) => {
     const input = Object.assign(new PassThrough(), { isTTY: true });
@@ -247,25 +318,27 @@ const cli = (dir, replies, env = ENV) => {
   const stub = join(mkdtempSync(join(tmpdir(), 'submit-fetch-')), 'fetch.mjs');
   writeFileSync(stub, FAKE_FETCH);
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('VOLUMIO_STORE_')));
+  const bin = mkdtempSync(join(tmpdir(), 'submit-bin-'));
+  symlinkSync(ZIP, join(bin, 'zip'));
   return spawnSync(process.execPath, ['--import', pathToFileURL(stub).href, CLI, 'submit', dir], {
     encoding: 'utf8',
     input: '',
-    env: { ...base, ...env, FAKE_FETCH: JSON.stringify(replies) },
+    env: { ...base, PATH: `${bin}:${dirname(process.execPath)}`, ...env, FAKE_FETCH: JSON.stringify(replies) },
   });
 };
 
-test('the CLI prints the id, the version and the pull request, and nothing else', () => {
+test('the CLI prints the id, the version and the pull request, and on stderr only that gitleaks is missing', () => {
   const run = cli(plugin(), OK_REPLIES);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout, `✔ my_radio 0.1.0 submitted\n  ${PR}\n`);
-  assert.equal(run.stderr, '');
+  assert.equal(run.stderr, GAP);
 });
 
 test('the CLI exits 1 with ✖ and the store message when the store refuses', () => {
   const run = cli(plugin(), { ...OK_REPLIES, '/pluginsv2/plugin': { status: 400, body: JSON.stringify('package.json has an email in "contributors"') } });
   assert.equal(run.status, 1);
   assert.equal(run.stdout, '');
-  assert.equal(run.stderr, '✖ package.json has an email in "contributors"\n');
+  assert.equal(run.stderr, `${GAP}✖ package.json has an email in "contributors"\n`);
 });
 
 test('the CLI never prints the password, even when the sign-in fails', () => {
@@ -278,7 +351,7 @@ test('the CLI never prints the password, even when the sign-in fails', () => {
 test('the CLI without a terminal and without the env credentials says how to set them', () => {
   const run = cli(plugin(), OK_REPLIES, { VOLUMIO_STORE_API_KEY: 'K' });
   assert.equal(run.status, 1);
-  assert.equal(run.stderr, '✖ Set VOLUMIO_STORE_EMAIL and VOLUMIO_STORE_PASSWORD, or run in a terminal\n');
+  assert.equal(run.stderr, `${GAP}✖ Set VOLUMIO_STORE_EMAIL and VOLUMIO_STORE_PASSWORD, or run in a terminal\n`);
 });
 
 test('the CLI usage lists submit', () => {

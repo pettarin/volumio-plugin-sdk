@@ -3,6 +3,9 @@ import { GITLEAKS_VERSION, gitleaksVersion } from './g2/secrets.js';
 
 const PINNED = [['ShellCheck', SHELLCHECK_VERSION], ['gitleaks', GITLEAKS_VERSION]];
 
+// ShellCheck and gitleaks are optional on a laptop, and another version finds other things: say so, or a pass looks like the build's.
+export const notRunHere = (gaps) => (gaps.length ? `Not checked here as the Volumio build does: ${gaps.join('; ')}\n` : '');
+
 /**
  * What the gates cannot check here as the Volumio build does: a tool that is missing, or another version
  * than the one the build pins. Another version finds other things, so a pass here is not a pass there.
