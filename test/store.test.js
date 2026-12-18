@@ -115,3 +115,28 @@ test('storeLogin trims the custom token and strips one pair of double quotes', a
     assert.equal(await storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch }), token);
   }
 });
+
+test('upload and post return what the store answers', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'store-'));
+  try {
+    const zip = join(dir, 'a.zip');
+    writeFileSync(zip, 'zipbytes');
+    const { fetch } = fakeFetch({ [`${STORE_URL}/pluginsv2/plugin/upload/`]: { body: { pr: 'https://github.com/example/plugins/pull/7' } }, [`${STORE_URL}/pluginsv2/plugin`]: { body: true } });
+    const client = storeClient({ token: 'T', fetch });
+    assert.deepEqual(await client.upload(zip, 'u.zip'), { pr: 'https://github.com/example/plugins/pull/7' });
+    assert.equal(await client.post({}), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a refusal keeps the fixed message and carries the store message in detail', async () => {
+  for (const [body, detail] of [[JSON.stringify('no email please'), 'no email please'], [{ message: 'too old' }, 'too old'], ['plain refusal', 'plain refusal'], ['', undefined], [{}, undefined]]) {
+    const { fetch } = fakeFetch({ [`${STORE_URL}/pluginsv2/plugin`]: { status: 400, body } });
+    await assert.rejects(storeClient({ token: 'T', fetch }).post({}), (error) => {
+      assert.equal(error.message, 'store POST /pluginsv2/plugin: HTTP 400');
+      assert.equal(error.detail, detail);
+      return true;
+    });
+  }
+});

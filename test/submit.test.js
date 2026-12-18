@@ -1,0 +1,286 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { initPlugin } from '../src/init.js';
+import { MYVOLUMIO_WEB_API_KEY, STORE_URL } from '../src/store.js';
+import { submit, submitRecord, terminalPrompt } from '../src/submit.js';
+
+const CLI = fileURLToPath(new URL('../bin/volumio-plugin.js', import.meta.url));
+const FUNCTION = JSON.parse(readFileSync(new URL('../registry/functions.json', import.meta.url), 'utf8'))[0].id;
+const PASSWORD = 'pw-s3cret-value';
+const ENV = { VOLUMIO_STORE_API_KEY: 'K', VOLUMIO_STORE_EMAIL: 'dev@example.com', VOLUMIO_STORE_PASSWORD: PASSWORD };
+const TODAY = new Date(2026, 11, 18);
+const PR = 'https://github.com/example/plugins/pull/7';
+
+const plugin = () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'submit-test-')), 'plugin');
+  initPlugin(dir, { id: 'my_radio', type: 'music_service', function: FUNCTION, title: 'My radio', description: 'Plays my radio', author: 'Ann <ann@example.com> (https://ann.example.com)' });
+  return dir;
+};
+
+const entriesOf = (zipPath) => (existsSync(zipPath) ? spawnSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' }).stdout.trim().split('\n') : null);
+
+const fakes = ({ loginError, postError, uploadAnswer = true, answers = [] } = {}) => {
+  const calls = [];
+  const login = async (credentials) => {
+    calls.push(['login', credentials]);
+    if (loginError) throw loginError;
+    return 'TOKEN';
+  };
+  const store = (options) => {
+    calls.push(['store', options]);
+    return {
+      post: async (record) => {
+        calls.push(['post', record]);
+        if (postError) throw postError;
+        return true;
+      },
+      upload: async (zipPath, fileName) => {
+        calls.push(['upload', { zipPath, fileName, entries: entriesOf(zipPath) }]);
+        return uploadAnswer;
+      },
+    };
+  };
+  const prompt = async (question, options) => {
+    calls.push(['prompt', question, options]);
+    return answers.shift();
+  };
+  const zip = (dir, target) => {
+    calls.push(['zip', { dir, target }]);
+    writeFileSync(target, 'zip');
+  };
+  return { calls, login, store, prompt, zip, uuid: () => 'u-1', today: TODAY };
+};
+
+const steps = (calls) => calls.map(([step]) => step);
+
+test('a check finding stops it before login', async () => {
+  const dir = plugin();
+  const manifest = JSON.parse(readFileSync(join(dir, 'volumio-plugin.json'), 'utf8'));
+  writeFileSync(join(dir, 'volumio-plugin.json'), JSON.stringify({ ...manifest, version: 'one' }));
+  const f = fakes();
+  await assert.rejects(submit({ dir, ...f, env: ENV }), (error) => {
+    assert.match(error.message, /^Fix the findings first/);
+    assert.match(error.message, /G1\.schema/);
+    return true;
+  });
+  assert.deepEqual(f.calls, []);
+});
+
+test('a warning does not stop it', async () => {
+  const dir = plugin();
+  rmSync(join(dir, 'README.md'));
+  const f = fakes();
+  assert.deepEqual(await submit({ dir, ...f, env: ENV }), { id: 'my_radio', version: '0.1.0' });
+});
+
+test('without an API key it stops before any call', async () => {
+  assert.equal(MYVOLUMIO_WEB_API_KEY, '');
+  const f = fakes();
+  const { VOLUMIO_STORE_API_KEY, ...env } = ENV;
+  await assert.rejects(submit({ dir: plugin(), ...f, env }), { message: 'Set VOLUMIO_STORE_API_KEY' });
+  assert.deepEqual(steps(f.calls).filter((s) => s !== 'zip'), []);
+});
+
+test('a failed login sends nothing to the store', async () => {
+  const f = fakes({ loginError: new Error('store POST /accounts:signInWithPassword: HTTP 400') });
+  await assert.rejects(submit({ dir: plugin(), ...f, env: ENV }), /signInWithPassword: HTTP 400/);
+  assert.deepEqual(steps(f.calls), ['zip', 'login']);
+});
+
+test('a refused post sends nothing more and surfaces the store message', async () => {
+  const refusal = Object.assign(new Error('store POST /pluginsv2/plugin: HTTP 400'), { detail: 'package.json has an email in "contributors"' });
+  const f = fakes({ postError: refusal });
+  await assert.rejects(submit({ dir: plugin(), ...f, env: ENV }), { message: 'package.json has an email in "contributors"' });
+  assert.deepEqual(steps(f.calls), ['zip', 'login', 'store', 'post']);
+});
+
+test('it runs zip, login, post and upload in order, with one uuid file name, and returns the pull request', async () => {
+  const f = fakes({ uploadAnswer: { pr: PR } });
+  assert.deepEqual(await submit({ dir: plugin(), ...f, env: ENV }), { id: 'my_radio', version: '0.1.0', pr: PR });
+  assert.deepEqual(steps(f.calls), ['zip', 'login', 'store', 'post', 'upload']);
+  const [, { target }] = f.calls.find(([s]) => s === 'zip');
+  const [, record] = f.calls.find(([s]) => s === 'post');
+  const [, upload] = f.calls.find(([s]) => s === 'upload');
+  assert.equal(basename(target), 'u-1.zip');
+  assert.equal(upload.zipPath, target);
+  assert.equal(upload.fileName, 'u-1.zip');
+  assert.equal(record.fileName, 'u-1.zip');
+  assert.ok(!existsSync(target));
+});
+
+test('the env credentials skip the prompt, and the store URL comes from the env or the default', async () => {
+  const f = fakes();
+  await submit({ dir: plugin(), ...f, env: ENV });
+  assert.ok(!steps(f.calls).includes('prompt'));
+  assert.deepEqual(f.calls.find(([s]) => s === 'login')[1], { apiKey: 'K', email: 'dev@example.com', password: PASSWORD });
+  assert.deepEqual(f.calls.find(([s]) => s === 'store')[1], { token: 'TOKEN', url: STORE_URL });
+  const other = fakes();
+  await submit({ dir: plugin(), ...other, env: { ...ENV, VOLUMIO_STORE_URL: 'http://localhost:5001' } });
+  assert.equal(other.calls.find(([s]) => s === 'store')[1].url, 'http://localhost:5001');
+});
+
+test('without the env credentials it asks for them, the password hidden', async () => {
+  const f = fakes({ answers: ['typed@example.com', 'typed-pw'] });
+  await submit({ dir: plugin(), ...f, env: { VOLUMIO_STORE_API_KEY: 'K' } });
+  const prompts = f.calls.filter(([s]) => s === 'prompt');
+  assert.equal(prompts.length, 2);
+  assert.ok(!prompts[0][2]?.hidden);
+  assert.equal(prompts[1][2]?.hidden, true);
+  assert.deepEqual(f.calls.find(([s]) => s === 'login')[1], { apiKey: 'K', email: 'typed@example.com', password: 'typed-pw' });
+});
+
+test('the record has every field volumio plugin submit sends, and author without an email', async () => {
+  const f = fakes();
+  const dir = plugin();
+  const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...pkg, repository: 'https://github.com/example/my_radio' }));
+  await submit({ dir, ...f, env: ENV });
+  const [, record] = f.calls.find(([s]) => s === 'post');
+  assert.deepEqual(record, {
+    category: 'music_service',
+    name: 'my_radio',
+    prettyName: 'My radio',
+    icon: 'fa-puzzle-piece',
+    description: 'Plays my radio',
+    license: 'MIT',
+    author: 'Ann',
+    repository: 'https://github.com/example/my_radio',
+    volumioVersion: '>=4.0.0 <5.0.0',
+    updated: '18-12-2026',
+    details: 'Plays my radio',
+    changelog: 'First release',
+    screenshots: [{ image: '', thumb: '' }],
+    os: ['bookworm'],
+    variants: ['volumio'],
+    architectures: ['armhf', 'amd64'],
+    version: '0.1.0',
+    fileName: 'u-1.zip',
+    channel: 'beta',
+  });
+  assert.doesNotMatch(JSON.stringify(record), /@|pw-/);
+});
+
+test('submitRecord takes the name of an author string or object, and keeps the repository', () => {
+  const pkg = (author) => ({
+    name: 'p', version: '1.0.0', description: 'd', license: 'MIT', author, repository: { type: 'git', url: 'https://github.com/a/p' },
+    engines: { volumio: '>=4' }, volumio_info: { plugin_type: 'miscellanea', prettyName: 'P', icon: 'fa-x', details: 'dd', changelog: 'c', os: ['bookworm'] },
+  });
+  const options = { fileName: 'f.zip', today: TODAY };
+  for (const [author, name] of [['Ann <ann@example.com> (https://ann.example.com)', 'Ann'], ['Bob (https://bob.example.com)', 'Bob'], ['Cy', 'Cy'], [{ name: 'Di', email: 'di@example.com', url: 'https://di.example.com' }, 'Di']]) {
+    const record = submitRecord(pkg(author), { arch: ['arm64'] }, options);
+    assert.equal(record.author, name);
+    assert.deepEqual(record.repository, { type: 'git', url: 'https://github.com/a/p' });
+    assert.deepEqual(record.architectures, ['arm64']);
+  }
+});
+
+test('the zip holds the source without node_modules, .git, zips, .env files or dist-plugin, at any depth', async () => {
+  const dir = plugin();
+  const write = (path, text = 'x') => {
+    mkdirSync(join(dir, path, '..'), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  write('node_modules/dep/index.js', 'module.exports = 1;\n');
+  write('lib/node_modules/dep/index.js', 'module.exports = 1;\n');
+  write('.git/HEAD', 'ref: refs/heads/main\n');
+  write('lib/.git/HEAD', 'ref: refs/heads/main\n');
+  write('.env', 'DEBUG=1\n');
+  write('lib/.env.local', 'DEBUG=1\n');
+  write('old.zip');
+  write('lib/old.zip');
+  write('dist-plugin/my_radio-0.1.0-armhf.zip');
+  write('lib/dist-plugin/notes.txt');
+  write('lib/helper.txt', 'kept\n');
+  const { zip, ...f } = fakes();
+  await submit({ dir, ...f, env: ENV });
+  const [, { entries }] = f.calls.find(([s]) => s === 'upload');
+  for (const kept of ['package.json', 'volumio-plugin.json', 'index.js', 'i18n/strings_en.json', '.gitignore', 'lib/helper.txt']) assert.ok(entries.includes(kept), kept);
+  assert.deepEqual(entries.filter((e) => /(^|\/)(node_modules|\.git|dist-plugin)(\/|$)|(^|\/)\.env|\.zip$/.test(e)), []);
+});
+
+test('the terminal prompt hides the password and echoes the email', async () => {
+  const ask = async (hidden, typed) => {
+    const input = Object.assign(new PassThrough(), { isTTY: true });
+    let written = '';
+    const output = new PassThrough();
+    output.on('data', (chunk) => { written += chunk; });
+    const answer = terminalPrompt({ input, output })(hidden ? 'MyVolumio password: ' : 'MyVolumio email: ', { hidden });
+    input.write(`${typed}\r`);
+    return { answer: await answer, written };
+  };
+  const password = await ask(true, PASSWORD);
+  assert.equal(password.answer, PASSWORD);
+  assert.match(password.written, /MyVolumio password: /);
+  assert.doesNotMatch(password.written, /s3cret/);
+  const email = await ask(false, 'dev@example.com');
+  assert.equal(email.answer, 'dev@example.com');
+  assert.match(email.written, /dev@example\.com/);
+});
+
+test('the terminal prompt refuses an input that is not a terminal', async () => {
+  const input = new PassThrough();
+  await assert.rejects(terminalPrompt({ input, output: new PassThrough() })('MyVolumio email: '), { message: 'Set VOLUMIO_STORE_EMAIL and VOLUMIO_STORE_PASSWORD, or run in a terminal' });
+});
+
+const FAKE_FETCH = `
+const replies = JSON.parse(process.env.FAKE_FETCH);
+globalThis.fetch = async (url) => {
+  const { status = 200, body = '' } = replies[new URL(url).pathname] ?? { status: 404 };
+  return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+};
+`;
+
+const OK_REPLIES = {
+  '/v1/accounts:signInWithPassword': { body: { idToken: 'ID' } },
+  '/api/v1/getCustomToken': { body: 'TOKEN' },
+  '/pluginsv2/plugin': { body: true },
+  '/pluginsv2/plugin/upload/': { body: { pr: PR } },
+};
+
+const cli = (dir, replies, env = ENV) => {
+  const stub = join(mkdtempSync(join(tmpdir(), 'submit-fetch-')), 'fetch.mjs');
+  writeFileSync(stub, FAKE_FETCH);
+  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('VOLUMIO_STORE_')));
+  return spawnSync(process.execPath, ['--import', pathToFileURL(stub).href, CLI, 'submit', dir], {
+    encoding: 'utf8',
+    input: '',
+    env: { ...base, ...env, FAKE_FETCH: JSON.stringify(replies) },
+  });
+};
+
+test('the CLI prints the id, the version and the pull request, and nothing else', () => {
+  const run = cli(plugin(), OK_REPLIES);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, `✔ my_radio 0.1.0 submitted\n  ${PR}\n`);
+  assert.equal(run.stderr, '');
+});
+
+test('the CLI exits 1 with ✖ and the store message when the store refuses', () => {
+  const run = cli(plugin(), { ...OK_REPLIES, '/pluginsv2/plugin': { status: 400, body: JSON.stringify('package.json has an email in "contributors"') } });
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, '');
+  assert.equal(run.stderr, '✖ package.json has an email in "contributors"\n');
+});
+
+test('the CLI never prints the password, even when the sign-in fails', () => {
+  for (const replies of [OK_REPLIES, { ...OK_REPLIES, '/v1/accounts:signInWithPassword': { status: 400, body: { error: { message: PASSWORD } } } }]) {
+    const run = cli(plugin(), replies);
+    assert.doesNotMatch(run.stdout + run.stderr, /s3cret/);
+  }
+});
+
+test('the CLI without a terminal and without the env credentials says how to set them', () => {
+  const run = cli(plugin(), OK_REPLIES, { VOLUMIO_STORE_API_KEY: 'K' });
+  assert.equal(run.status, 1);
+  assert.equal(run.stderr, '✖ Set VOLUMIO_STORE_EMAIL and VOLUMIO_STORE_PASSWORD, or run in a terminal\n');
+});
+
+test('the CLI usage lists submit', () => {
+  assert.match(spawnSync(process.execPath, [CLI, '--help'], { encoding: 'utf8' }).stdout, /\n {2}volumio-plugin submit \[plugin-dir\]\n/);
+});

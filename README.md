@@ -56,6 +56,14 @@ npx --package=@volumio/plugin-sdk volumio-plugin logs <device> [--seconds <n>]
 
 A plugin already on the device is updated, keeping its settings. Then the device reboots: Volumio keeps running the code of a plugin it loaded once until its backend restarts, through updates and even an uninstall. `logs` prints the device's log as it is written, until Ctrl-C or `--seconds`.
 
+## Submit to the store
+
+```bash
+npx --package=@volumio/plugin-sdk volumio-plugin submit [plugin-dir]
+```
+
+`volumio-plugin submit` runs `check`, zips the plugin's source without `node_modules`, `.git`, zips, `.env` files and `dist-plugin`, and sends it to the store, as `volumio plugin submit` does on a device. It asks for your MyVolumio email and password, or reads them from `VOLUMIO_STORE_EMAIL` and `VOLUMIO_STORE_PASSWORD`. The store opens the pull request, and `submit` prints its address.
+
 ## Function registry
 
 `registry/functions.json` lists the functions Volumio knows, so that a plugin that does the same as another uses the same id. A new function needs no entry: write its id in the manifest. Each entry has `id`, `title`, the `plugin` Volumio recommends, and the `duplicates`, the other plugins that cover the same function. `plugin: null` means Volumio has not picked one yet. The recommended plugin can be one that ships in every Volumio image and is not in the store. Duplicates stay in the store.

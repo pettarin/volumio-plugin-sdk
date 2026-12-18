@@ -13,6 +13,7 @@ import { declaredArches, packagePlugin, preparePackage, sealPackage } from '../s
 import { publish } from '../src/publish.js';
 import { SANDBOX_ARCHES, sandbox, sandboxArchOf, sandboxBaseline } from '../src/sandbox.js';
 import { storeClient, storeLogin, STORE_URL } from '../src/store.js';
+import { submit } from '../src/submit.js';
 import { toolGaps } from '../src/tools.js';
 
 const USAGE = `Usage:
@@ -24,6 +25,7 @@ const USAGE = `Usage:
   volumio-plugin logs <device> [--seconds <n>]
   volumio-plugin sandbox <zip> [--json]
   volumio-plugin publish <gated-dir>... [--version <v>]
+  volumio-plugin submit [plugin-dir]
 `;
 
 const plural = (n, word) => `${n || 'no'} ${word}${n === 1 ? '' : 's'}`;
@@ -230,6 +232,17 @@ const commands = {
     process.stdout.write(`✔ ${result.id} ${result.version} published to beta: ${result.published.join(', ')}\n`);
     if (result.hidden) process.stdout.write(`Hidden until a Volumio moderator verifies ${result.id}.\n`);
     return 0;
+  },
+  async submit(args) {
+    const { positionals: [dir = '.'] } = parse(args);
+    try {
+      const result = await submit({ dir });
+      process.stdout.write(`✔ ${result.id} ${result.version} submitted\n${result.pr ? `  ${result.pr}\n` : ''}`);
+      return 0;
+    } catch (e) {
+      process.stderr.write(`✖ ${e instanceof Error ? e.message : String(e)}\n`);
+      return 1;
+    }
   },
   // --sandbox: only the architectures that have a G4/G5 sandbox.
   arch(args) {

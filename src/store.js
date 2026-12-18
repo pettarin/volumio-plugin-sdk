@@ -1,11 +1,23 @@
 import { readFileSync } from 'node:fs';
 
 export const STORE_URL = 'https://plugins.volumio.workers.dev';
+export const MYVOLUMIO_WEB_API_KEY = '';
 
 const SIGN_IN_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword';
 const CUSTOM_TOKEN_URL = 'https://us-central1-myvolumio.cloudfunctions.net/api/v1/getCustomToken';
 
-const fail = (method, path, status) => new Error(`store ${method} ${path}: HTTP ${status}`);
+const fail = (method, path, status, detail) => Object.assign(new Error(`store ${method} ${path}: HTTP ${status}`), detail ? { detail } : {});
+
+const bodyOf = async (response) => {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+};
+
+const messageOf = (body) => (typeof body === 'string' ? body : typeof body?.message === 'string' ? body.message : '');
 
 export async function storeLogin({ apiKey, email, password, fetch = globalThis.fetch }) {
   const signIn = await fetch(`${SIGN_IN_URL}?key=${encodeURIComponent(apiKey)}`, {
@@ -27,12 +39,13 @@ export async function storeLogin({ apiKey, email, password, fetch = globalThis.f
 export function storeClient({ token, url = STORE_URL, fetch = globalThis.fetch }) {
   const call = async (method, path, init = {}) => {
     const response = await fetch(`${url}${path}`, { method, ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } });
-    if (!response.ok && response.status !== 404) throw fail(method, path, response.status);
+    if (!response.ok && response.status !== 404) throw fail(method, path, response.status, messageOf(await bodyOf(response)));
     return response;
   };
   const send = async (method, path, init) => {
     const response = await call(method, path, init);
-    if (!response.ok) throw fail(method, path, response.status);
+    if (!response.ok) throw fail(method, path, response.status, messageOf(await bodyOf(response)));
+    return bodyOf(response);
   };
   return {
     async getPlugin(id) {
