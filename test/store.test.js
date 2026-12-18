@@ -191,8 +191,17 @@ test('storeSignIn throws the store message with the status, or the HTTP text wit
   await assert.rejects(answer(502, ''), { message: 'store POST /pluginsv2/login: HTTP 502', status: 502 });
 });
 
+test('storeSignIn throws the HTTP text when the error body is not a JSON string', async () => {
+  const answer = (status, body) => storeSignIn({ url: 'http://store.test', email: 'e', password: 'p', fetch: async () => new Response(body, { status }) });
+  await assert.rejects(answer(404, '<!DOCTYPE html><html><body><h1>Not Found</h1></body></html>'), { message: 'store POST /pluginsv2/login: HTTP 404', status: 404 });
+  await assert.rejects(answer(500, 'Internal Server Error'), { message: 'store POST /pluginsv2/login: HTTP 500', status: 500 });
+  await assert.rejects(answer(500, JSON.stringify({ message: 'internal' })), { message: 'store POST /pluginsv2/login: HTTP 500', status: 500 });
+  await assert.rejects(answer(502, JSON.stringify('')), { message: 'store POST /pluginsv2/login: HTTP 502', status: 502 });
+  await assert.rejects(answer(502, JSON.stringify(5)), { message: 'store POST /pluginsv2/login: HTTP 502', status: 502 });
+});
+
 test('storeSignIn refuses an answer without a token', async () => {
-  for (const body of [{}, { token: '' }, { token: 5 }]) {
+  for (const body of [{}, { token: '' }, { token: 5 }, null, 'TOKEN', 5, []]) {
     await assert.rejects(storeSignIn({ url: 'http://store.test', email: 'e', password: 'p', fetch: async () => new Response(JSON.stringify(body)) }), { message: 'store login: no token' });
   }
 });

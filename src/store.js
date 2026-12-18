@@ -55,10 +55,10 @@ export async function storeSignIn({ url, email, password, fetch = globalThis.fet
     body: JSON.stringify({ email, password }),
   });
   if (!response.ok) {
-    const message = messageOf(await bodyOf(response));
-    throw Object.assign(message ? new Error(message) : fail('POST', '/pluginsv2/login', response.status), { status: response.status });
+    const message = await response.json().catch(() => null);
+    throw Object.assign(typeof message === 'string' && message ? new Error(message) : fail('POST', '/pluginsv2/login', response.status), { status: response.status });
   }
-  const { token } = await bodyOf(response);
+  const token = (await bodyOf(response))?.token;
   if (typeof token !== 'string' || !token) throw new Error('store login: no token');
   return token;
 }
