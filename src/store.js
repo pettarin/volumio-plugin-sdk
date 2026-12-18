@@ -17,6 +17,16 @@ const bodyOf = async (response) => {
   }
 };
 
+const SIGN_IN_CODES = ['INVALID_LOGIN_CREDENTIALS', 'INVALID_PASSWORD', 'EMAIL_NOT_FOUND', 'USER_DISABLED', 'TOO_MANY_ATTEMPTS_TRY_LATER', 'API_KEY_INVALID'];
+
+const signInCode = async (response) => {
+  const message = await response.json().then((body) => body?.error?.message, () => undefined);
+  if (typeof message !== 'string') return undefined;
+  if (message.startsWith('API key not valid')) return 'API_KEY_INVALID';
+  const code = message.match(/^[A-Z_]+/)?.[0];
+  return SIGN_IN_CODES.includes(code) ? code : undefined;
+};
+
 const messageOf = (body) => (typeof body === 'string' ? body : typeof body?.message === 'string' ? body.message : '');
 
 export async function storeLogin({ apiKey, email, password, fetch = globalThis.fetch }) {
@@ -25,7 +35,10 @@ export async function storeLogin({ apiKey, email, password, fetch = globalThis.f
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password, returnSecureToken: true }),
   });
-  if (!signIn.ok) throw fail('POST', '/accounts:signInWithPassword', signIn.status);
+  if (!signIn.ok) {
+    const code = await signInCode(signIn);
+    throw Object.assign(fail('POST', '/accounts:signInWithPassword', signIn.status), { status: signIn.status }, code ? { code } : {});
+  }
   const { idToken } = await signIn.json();
   if (typeof idToken !== 'string' || !idToken) throw new Error('store login: no id token');
   const custom = await fetch(`${CUSTOM_TOKEN_URL}?idToken=${encodeURIComponent(idToken)}`);

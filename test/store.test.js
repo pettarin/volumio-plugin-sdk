@@ -140,3 +140,33 @@ test('a refusal keeps the fixed message and carries the store message in detail'
     });
   }
 });
+
+test('a failed sign-in carries the Identity Toolkit code and its status, never the body', async () => {
+  const cases = [
+    [400, 'INVALID_LOGIN_CREDENTIALS', 'INVALID_LOGIN_CREDENTIALS'],
+    [400, 'INVALID_PASSWORD', 'INVALID_PASSWORD'],
+    [400, 'EMAIL_NOT_FOUND', 'EMAIL_NOT_FOUND'],
+    [400, 'USER_DISABLED', 'USER_DISABLED'],
+    [400, 'TOO_MANY_ATTEMPTS_TRY_LATER : Access to this account has been temporarily disabled MARKER', 'TOO_MANY_ATTEMPTS_TRY_LATER'],
+    [400, 'API key not valid. Please pass a valid API key. MARKER', 'API_KEY_INVALID'],
+    [400, 'API_KEY_INVALID', 'API_KEY_INVALID'],
+    [400, 'INVALID_PASSWORDS MARKER', undefined],
+    [400, 'SOMETHING_ELSE MARKER', undefined],
+    [403, 'Requests from this referer are blocked. MARKER', undefined],
+  ];
+  for (const [status, message, code] of cases) {
+    const { fetch } = fakeFetch({ [SIGN_IN]: { status, body: { error: { code: status, message } } } });
+    await assert.rejects(storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch }), (error) => {
+      assert.equal(error.message, `store POST /accounts:signInWithPassword: HTTP ${status}`);
+      assert.equal(error.code, code, message);
+      assert.equal(error.status, status);
+      assert.doesNotMatch(`${String(error)} ${JSON.stringify(error)}`, /MARKER|secret/);
+      return true;
+    });
+  }
+  const notJson = fakeFetch({ [SIGN_IN]: { status: 400, body: 'MARKER' } });
+  await assert.rejects(storeLogin({ apiKey: 'K', email: 'e@x.io', password: 'secret', fetch: notJson.fetch }), (error) => {
+    assert.equal(error.code, undefined);
+    return true;
+  });
+});

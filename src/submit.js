@@ -79,6 +79,22 @@ const withStoreMessage = (error) => {
   throw error?.detail ? new Error(error.detail) : error;
 };
 
+const SIGN_IN_FAILED = 'MyVolumio sign-in failed: check the email and password';
+const API_KEY_NOT_VALID = 'VOLUMIO_STORE_API_KEY is not valid';
+const SIGN_IN_MESSAGES = new Map([
+  ['INVALID_LOGIN_CREDENTIALS', SIGN_IN_FAILED],
+  ['INVALID_PASSWORD', SIGN_IN_FAILED],
+  ['EMAIL_NOT_FOUND', SIGN_IN_FAILED],
+  ['USER_DISABLED', 'This MyVolumio account is disabled'],
+  ['TOO_MANY_ATTEMPTS_TRY_LATER', 'Too many sign-in attempts; try again later'],
+  ['API_KEY_INVALID', API_KEY_NOT_VALID],
+]);
+
+const withSignInMessage = (error) => {
+  const message = SIGN_IN_MESSAGES.get(error?.code) ?? (error?.status === 403 ? API_KEY_NOT_VALID : undefined);
+  throw message ? new Error(message) : error;
+};
+
 const isError = (f) => f.severity === 'error';
 const findingsError = (findings) => new Error(`Fix the findings first:\n${findingLines(findings).join('\n')}`);
 
@@ -102,7 +118,8 @@ export async function submit({ dir, store = storeClient, login = storeLogin, pro
     if (!apiKey) throw new Error('Set VOLUMIO_STORE_API_KEY');
     const email = env.VOLUMIO_STORE_EMAIL || (await prompt('MyVolumio email: '));
     const password = env.VOLUMIO_STORE_PASSWORD || (await prompt('MyVolumio password: ', { hidden: true }));
-    const client = store({ token: await login({ apiKey, email, password }), url: env.VOLUMIO_STORE_URL || STORE_URL });
+    const token = await login({ apiKey, email, password }).catch(withSignInMessage);
+    const client = store({ token, url: env.VOLUMIO_STORE_URL || STORE_URL });
     await client.post(submitRecord(pkg, manifest, { fileName, today })).catch(withStoreMessage);
     const answer = await client.upload(zipPath, fileName).catch(withStoreMessage);
     return { id: pkg.name, version: pkg.version, ...(answer?.pr && { pr: answer.pr }) };

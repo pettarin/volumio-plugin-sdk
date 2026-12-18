@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { initPlugin } from '../src/init.js';
-import { MYVOLUMIO_WEB_API_KEY, STORE_URL } from '../src/store.js';
+import { MYVOLUMIO_WEB_API_KEY, STORE_URL, storeLogin } from '../src/store.js';
 import { submit, submitRecord, terminalPrompt } from '../src/submit.js';
 
 const CLI = fileURLToPath(new URL('../bin/volumio-plugin.js', import.meta.url));
@@ -96,6 +96,39 @@ test('a failed login sends nothing to the store', async () => {
   const f = fakes({ loginError: new Error('store POST /accounts:signInWithPassword: HTTP 400') });
   await assert.rejects(submit({ dir: plugin(), ...f, env: ENV }), /signInWithPassword: HTTP 400/);
   assert.deepEqual(steps(f.calls), ['zip', 'login']);
+});
+
+test('a failed sign-in says what went wrong, and never echoes the answer', async () => {
+  const CHECK = 'MyVolumio sign-in failed: check the email and password';
+  const KEY = 'VOLUMIO_STORE_API_KEY is not valid';
+  const cases = [
+    [400, 'INVALID_LOGIN_CREDENTIALS', CHECK],
+    [400, 'INVALID_PASSWORD', CHECK],
+    [400, 'EMAIL_NOT_FOUND', CHECK],
+    [400, 'USER_DISABLED', 'This MyVolumio account is disabled'],
+    [400, 'TOO_MANY_ATTEMPTS_TRY_LATER : Access to this account has been temporarily disabled MARKER', 'Too many sign-in attempts; try again later'],
+    [400, 'API key not valid. Please pass a valid API key. MARKER', KEY],
+    [400, 'API_KEY_INVALID', KEY],
+    [403, 'Requests from this referer are blocked. MARKER', KEY],
+    [400, 'SOMETHING_ELSE MARKER', 'store POST /accounts:signInWithPassword: HTTP 400'],
+  ];
+  const dir = plugin();
+  for (const [status, message, expected] of cases) {
+    const { login, ...f } = fakes();
+    const fetch = async () => new Response(JSON.stringify({ error: { code: status, message } }), { status });
+    await assert.rejects(submit({ dir, ...f, login: (credentials) => storeLogin({ ...credentials, fetch }), env: ENV }), (error) => {
+      assert.equal(error.message, expected, message);
+      assert.doesNotMatch(error.message, /MARKER/);
+      return true;
+    });
+    assert.ok(!steps(f.calls).includes('store'));
+  }
+});
+
+test('a failed custom token keeps its message, even with HTTP 403', async () => {
+  const { login, ...f } = fakes();
+  const fetch = async (url) => (String(url).includes('signInWithPassword') ? new Response(JSON.stringify({ idToken: 'ID' })) : new Response('Forbidden', { status: 403 }));
+  await assert.rejects(submit({ dir: plugin(), ...f, login: (credentials) => storeLogin({ ...credentials, fetch }), env: ENV }), { message: 'store GET /api/v1/getCustomToken: HTTP 403' });
 });
 
 test('a refused post sends nothing more and surfaces the store message', async () => {
@@ -346,6 +379,12 @@ test('the CLI never prints the password, even when the sign-in fails', () => {
     const run = cli(plugin(), replies);
     assert.doesNotMatch(run.stdout + run.stderr, /s3cret/);
   }
+});
+
+test('the CLI says a wrong password plainly', () => {
+  const run = cli(plugin(), { ...OK_REPLIES, '/v1/accounts:signInWithPassword': { status: 400, body: { error: { code: 400, message: 'INVALID_LOGIN_CREDENTIALS' } } } });
+  assert.equal(run.status, 1);
+  assert.equal(run.stderr, `${GAP}✖ MyVolumio sign-in failed: check the email and password\n`);
 });
 
 test('the CLI without a terminal and without the env credentials says how to set them', () => {
