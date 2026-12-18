@@ -79,7 +79,7 @@ const submissionReason = (folder, { head, storePlugin }) => {
 const idReason = ({ head, master, folderOnMaster, idTaken, storePlugin }) => {
   if (folderOnMaster === false) {
     if (idTaken) return `The plugin id ${head.id} is already used.`;
-    return storePlugin.submission.createdPlugin === true ? null : `${head.id} is in the store but not in this repository; a maintainer merges its first submission.`;
+    return storePlugin.submission?.createdPlugin === true ? null : `${head.id} is in the store but not in this repository; a maintainer merges its first submission.`;
   }
   return head.id === master.id ? null : `The plugin id changed from ${master.id} to ${head.id}.`;
 };

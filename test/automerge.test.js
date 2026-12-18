@@ -18,10 +18,7 @@ const facts = (changes = {}) => ({
   master: { id: 'radio', version: '1.0.0', arches: ['armhf', 'amd64'], missing: [] },
   idTaken: false,
   artifacts: ['radio-armhf', 'radio-amd64', 'radio-armhf-build', 'radio-amd64-build'],
-  author: APP,
-  commitLogins: ['ann'],
   findings: ['G2.js.console-log'],
-  permission: 'none',
   fromStore: true,
   store: 'ok',
   storePlugin: submitted(),
@@ -261,9 +258,6 @@ test('decide refuses root findings in a new folder too', () => {
 
 const storeFacts = (changes = {}) => ({
   prs: [{ number: 7, draft: false, user: { login: APP } }],
-  author: APP,
-  commitLogins: ['ann'],
-  permission: 'none',
   fromStore: true,
   storePlugin: submitted(),
   ...changes,

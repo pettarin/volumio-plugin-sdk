@@ -74,14 +74,6 @@ const findingsOf = (folder, arches) => {
   }
 };
 
-const permissionOf = async (login) => {
-  try {
-    return (await getJson(`${repo}/collaborators/${encodeURIComponent(login)}/permission`)).permission ?? 'none';
-  } catch {
-    return 'none';
-  }
-};
-
 const storeOf = async (id) => {
   try {
     const token = await storeLogin({ apiKey: env.VOLUMIO_STORE_API_KEY, email: env.VOLUMIO_STORE_EMAIL, password: env.VOLUMIO_STORE_PASSWORD });
@@ -96,7 +88,7 @@ const gather = async () => {
   const open = await pages(`${repo}/pulls?state=open&base=master`);
   const prs = open.filter((pr) => pr.head.sha === env.HEAD_SHA).map(({ number, draft, user, head }) => ({ number, draft, user, head }));
   if (prs.length !== 1) return { prs, files: [] };
-  const [{ number, user }] = prs;
+  const [{ number }] = prs;
   const { changed_files: changedFiles } = await getJson(`${repo}/pulls/${number}`);
   const files = await pages(`${repo}/pulls/${number}/files`);
   const folder = oneFolder(files);
@@ -106,7 +98,6 @@ const gather = async () => {
   const folders = masterIds();
   const isOnMaster = folders.some((entry) => entry.folder === folder);
   const master = isOnMaster ? pluginOf(masterFiles(folder)) : null;
-  const commitLogins = master === null ? [] : [...new Set((await pages(`${repo}/commits?sha=master&path=${encodeURIComponent(folder)}`)).map((c) => c.author?.login).filter(Boolean))];
   const artifacts = (await pages(`${repo}/actions/runs/${env.RUN_ID}/artifacts`, (body) => body.artifacts)).filter((a) => !a.expired).map((a) => a.name);
   return {
     prs,
@@ -117,10 +108,7 @@ const gather = async () => {
     folderOnMaster: isOnMaster,
     idTaken: folders.some((entry) => entry.folder !== folder && entry.plugin?.id === head.id),
     artifacts,
-    author: user.login,
-    commitLogins,
     findings: findingsOf(folder, head.arches),
-    permission: master === null ? 'none' : await permissionOf(user.login),
     fromStore: isFromStore({ pr: prs[0], folder, storeAppLogin: env.STORE_APP_LOGIN, repository: env.GITHUB_REPOSITORY }),
     ...(typeof head.id === 'string' ? await storeOf(head.id) : { store: 'error', storePlugin: null }),
   };
