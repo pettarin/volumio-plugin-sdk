@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { excludedOf, scanned, scannedFiles } from '../ships.js';
+import { scannedFiles } from '../ships.js';
 import { severityFor } from '../severity.js';
 
 // Credentials with a recognisable shape. Anything shipped in a plugin is public, whatever the repository's visibility.
@@ -23,8 +23,8 @@ export const GITLEAKS_VERSION = '8.30.1';
 const GITLEAKS_CONFIG = fileURLToPath(new URL('./gitleaks.toml', import.meta.url));
 
 /** Credentials in the plugin's own files. The finding names the kind of secret, never the secret. */
-const patternFindings = (dir) =>
-  scannedFiles(dir).flatMap((file) => {
+const patternFindings = (dir, files) =>
+  files.flatMap((file) => {
     if (statSync(join(dir, file)).size > MAX_BYTES) return [];
     const bytes = readFileSync(join(dir, file));
     if (bytes.includes(0)) return [];
@@ -44,12 +44,12 @@ export const gitleaksVersion = () => spawnSync('gitleaks', ['version'], { encodi
 
 // gitleaks is optional on a laptop and required in CI, which installs it. The plugin cannot switch it
 // off: our --config, gitleaks:allow ignored, and it scans a copy without the .gitleaksignore it would read.
-const gitleaksFindings = (dir) => {
+const gitleaksFindings = (dir, files) => {
   const work = mkdtempSync(join(tmpdir(), 'g2gl-'));
   try {
     const copy = join(work, 'plugin');
-    const exclude = excludedOf(dir);
-    cpSync(dir, copy, { recursive: true, filter: (p) => p === dir || (scanned(relative(dir, p), exclude) && basename(p) !== '.gitleaksignore') });
+    const kept = new Set(files.flatMap((f) => f.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/'))));
+    cpSync(dir, copy, { recursive: true, filter: (p) => p === dir || (kept.has(relative(dir, p)) && basename(p) !== '.gitleaksignore') });
     const report = join(work, 'report.json');
     const run = spawnSync('gitleaks', ['dir', copy, '--config', GITLEAKS_CONFIG, '--gitleaks-ignore-path', work,
       '--ignore-gitleaks-allow', '--redact', '--no-banner', '--max-target-megabytes', '10', '--exit-code', '0',
@@ -73,8 +73,8 @@ const gitleaksFindings = (dir) => {
 };
 
 /** G2: the built-in patterns, plus gitleaks on the lines they did not flag. */
-export function secretFindings(dir) {
-  const own = patternFindings(dir);
+export function secretFindings(dir, files = scannedFiles(dir)) {
+  const own = patternFindings(dir, files);
   const flagged = new Set(own.map((f) => `${f.file}:${f.line}`));
-  return [...own, ...gitleaksFindings(dir).filter((f) => !flagged.has(`${f.file}:${f.line}`))];
+  return [...own, ...gitleaksFindings(dir, files).filter((f) => !flagged.has(`${f.file}:${f.line}`))];
 }

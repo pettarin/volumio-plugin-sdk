@@ -56,6 +56,14 @@ npx --package=@volumio/plugin-sdk volumio-plugin logs <device> [--seconds <n>]
 
 A plugin already on the device is updated, keeping its settings. Then the device reboots: Volumio keeps running the code of a plugin it loaded once until its backend restarts, through updates and even an uninstall. `logs` prints the device's log as it is written, until Ctrl-C or `--seconds`.
 
+## Submit to the store
+
+```bash
+npx --package=@volumio/plugin-sdk volumio-plugin submit [plugin-dir]
+```
+
+`volumio-plugin submit` runs `check`, scans every file it sends for secrets, zips the plugin's source without the files git ignores, `node_modules`, `.git`, `.github`, `.npmrc`, `.env` files, zips, `dist-plugin` and editor files (`.DS_Store`, `.vscode`, `.idea`, `.claude`), and sends it to the store, as `volumio plugin submit` does on a device. It asks for your MyVolumio email and password, or reads them from `VOLUMIO_STORE_EMAIL` and `VOLUMIO_STORE_PASSWORD`. The store opens the pull request, and `submit` prints its address.
+
 ## Function registry
 
 `registry/functions.json` lists the functions Volumio knows, so that a plugin that does the same as another uses the same id. A new function needs no entry: write its id in the manifest. Each entry has `id`, `title`, the `plugin` Volumio recommends, and the `duplicates`, the other plugins that cover the same function. `plugin: null` means Volumio has not picked one yet. The recommended plugin can be one that ships in every Volumio image and is not in the store. Duplicates stay in the store.
@@ -108,11 +116,13 @@ The sandbox job runs the plugin as root on its runner, so it gets no token and h
 
 A repository with one plugin per top-level folder, like `volumio-plugins-sources-bookworm`, builds only the plugins a pull request changes: `scripts/changed-plugins.sh <base> <head>` prints them as a JSON array for a job matrix (`all` prints every plugin folder). It fails when a folder the pull request changes is not named after the plugin id, or commits `node_modules`. Each one calls the workflow with its own `path` and `artifact`.
 
-`publish` sends the gated packages of one plugin version, one folder per architecture, to the store's beta channel, with the account in `VOLUMIO_STORE_API_KEY`, `VOLUMIO_STORE_EMAIL` and `VOLUMIO_STORE_PASSWORD`. With `--version`, a build of another version prints `Superseded` and publishes nothing.
+`publish` sends the gated packages of one plugin version, one folder per architecture, to the store's beta channel, with the account in `VOLUMIO_STORE_API_KEY`, `VOLUMIO_STORE_EMAIL` and `VOLUMIO_STORE_PASSWORD`. With `--version`, a build of another version prints `Superseded` and publishes nothing. A version the store holds as a submission (on the `pending` channel, or named by the plugin's `submission`) gets every architecture, and `publish` waits until the store has moved it to beta.
 
 ```bash
 npx --package=@volumio/plugin-sdk volumio-plugin publish <gated-dir>... [--version <v>]
 ```
+
+Automerge merges only the pull requests the store opens from `volumio plugin submit` or `volumio-plugin submit`.
 
 `volumio-plugin package` copies the plugin without `.git`, `.github`, `.gitignore`, `node_modules`, test folders, the out folder, the files `init` writes for the developer's coding agent (`AGENTS.md`, `CLAUDE.md`, `VOLUMIO_API.md`) and the paths the manifest lists in `exclude` (G2 does not read them either, nor does the build), installs the production dependencies (after `npm run build` when the plugin has one), downloads each `system.binaries` entry that has a `url` for the target architecture to its `path` (after the build, so the build cannot replace it), leaves out the plugin's ELF files built for another architecture than this machine or `--arch`, which must be one the plugin declares (outside `node_modules`, where G3 judges), runs G1 `--built` and G2 on the result, and writes:
 

@@ -6,14 +6,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { check, load } from '../src/check.js';
+import { check, findingLines, load } from '../src/check.js';
 import { deploy, followLog, pluginLog } from '../src/deploy.js';
 import { initPlugin } from '../src/init.js';
 import { declaredArches, packagePlugin, preparePackage, sealPackage } from '../src/package.js';
 import { publish } from '../src/publish.js';
 import { SANDBOX_ARCHES, sandbox, sandboxArchOf, sandboxBaseline } from '../src/sandbox.js';
 import { storeClient, storeLogin, STORE_URL } from '../src/store.js';
-import { toolGaps } from '../src/tools.js';
+import { submit } from '../src/submit.js';
+import { notRunHere, toolGaps } from '../src/tools.js';
 
 const USAGE = `Usage:
   volumio-plugin init <dir> --id <id> --type <type> --function <function> --title <title> --description <text> [--author <name>] [--template <name>] [--skip-install]
@@ -24,6 +25,7 @@ const USAGE = `Usage:
   volumio-plugin logs <device> [--seconds <n>]
   volumio-plugin sandbox <zip> [--json]
   volumio-plugin publish <gated-dir>... [--version <v>]
+  volumio-plugin submit [plugin-dir]
 `;
 
 const plural = (n, word) => `${n || 'no'} ${word}${n === 1 ? '' : 's'}`;
@@ -32,15 +34,9 @@ const print = (result) => {
   const count = (severity) => result.findings.filter((f) => f.severity === severity).length;
   const errors = count('error');
   const head = `${errors ? '✖' : '✔'} ${result.id ?? result.dir}: ${plural(errors, 'error')}, ${plural(count('warning'), 'warning')}`;
-  const lines = result.findings.flatMap((f) => [
-    `  ${f.severity.padEnd(7)} ${f.rule}  ${f.file ? `${f.file}${f.line ? `:${f.line}` : ''}  ` : ''}${f.message}`,
-    ...(f.fix ? [`        fix: ${f.fix}`] : []),
-  ]);
-  return [head, ...lines].join('\n') + '\n';
+  return [head, ...findingLines(result.findings)].join('\n') + '\n';
 };
 
-// ShellCheck and gitleaks are optional on a laptop, and another version finds other things: say so, or a pass looks like the build's.
-const notRunHere = (gaps) => (gaps.length ? `Not checked here as the Volumio build does: ${gaps.join('; ')}\n` : '');
 // The rules package runs on the built package: a pass of check alone is not a pass of the build.
 const notRunByCheck = (results) => {
   const rules = [...new Set(results.flatMap((r) => r.notRun ?? []))];
@@ -230,6 +226,17 @@ const commands = {
     process.stdout.write(`✔ ${result.id} ${result.version} published to beta: ${result.published.join(', ')}\n`);
     if (result.hidden) process.stdout.write(`Hidden until a Volumio moderator verifies ${result.id}.\n`);
     return 0;
+  },
+  async submit(args) {
+    const { positionals: [dir = '.'] } = parse(args);
+    try {
+      const result = await submit({ dir });
+      process.stdout.write(`✔ ${result.id} ${result.version} submitted\n${result.pr ? `  ${result.pr}\n` : ''}`);
+      return 0;
+    } catch (e) {
+      process.stderr.write(`✖ ${e instanceof Error ? e.message : String(e)}\n`);
+      return 1;
+    }
   },
   // --sandbox: only the architectures that have a G4/G5 sandbox.
   arch(args) {
