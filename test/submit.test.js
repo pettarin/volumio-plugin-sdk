@@ -77,6 +77,14 @@ test('a check finding stops it before login', async () => {
   assert.deepEqual(f.calls, []);
 });
 
+test('a plugin with only package.json is refused before the zip and the sign-in', async () => {
+  const dir = plugin();
+  rmSync(join(dir, 'volumio-plugin.json'));
+  const f = fakes();
+  await assert.rejects(submit({ dir, ...f, env: ENV }), { message: 'volumio-plugin submit needs a volumio-plugin.json' });
+  assert.deepEqual(f.calls, []);
+});
+
 test('a warning does not stop it', async () => {
   const dir = plugin();
   rmSync(join(dir, 'README.md'));
@@ -244,7 +252,7 @@ test('the zip holds the source without node_modules, .git, zips, .env files or d
 
 test('the zip leaves out CI workflows, npm settings and editor files, at any depth', async () => {
   const dir = plugin();
-  for (const path of ['.github/workflows/ci.yml', '.npmrc', '.DS_Store', '.vscode/settings.json', '.idea/workspace.xml', 'lib/.DS_Store', 'lib/.npmrc', 'lib/.github/x.yml', 'lib/.vscode/a.json', 'lib/.idea/b.xml']) {
+  for (const path of ['.github/workflows/ci.yml', '.npmrc', '.DS_Store', '.vscode/settings.json', '.idea/workspace.xml', '.claude/settings.local.json', 'lib/.DS_Store', 'lib/.npmrc', 'lib/.github/x.yml', 'lib/.vscode/a.json', 'lib/.idea/b.xml', 'lib/.claude/c.json']) {
     mkdirSync(join(dir, path, '..'), { recursive: true });
     writeFileSync(join(dir, path), 'x\n');
   }
@@ -252,7 +260,40 @@ test('the zip leaves out CI workflows, npm settings and editor files, at any dep
   await submit({ dir, ...f, env: ENV });
   const [, { entries }] = f.calls.find(([s]) => s === 'upload');
   assert.ok(entries.includes('index.js'));
-  assert.deepEqual(entries.filter((e) => /(^|\/)(\.github|\.vscode|\.idea)\/|(^|\/)(\.npmrc|\.DS_Store)$/.test(e)), []);
+  assert.deepEqual(entries.filter((e) => /(^|\/)(\.github|\.vscode|\.idea|\.claude)\/|(^|\/)(\.npmrc|\.DS_Store)$/.test(e)), []);
+});
+
+const writeIn = (dir, path, text = 'x\n') => {
+  mkdirSync(join(dir, path, '..'), { recursive: true });
+  writeFileSync(join(dir, path), text);
+};
+const git = (dir, ...args) => assert.equal(spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).status, 0);
+
+test('in a git work tree the zip leaves out what git ignores, and keeps tracked and untracked files', async () => {
+  const dir = plugin();
+  const repo = dirname(dir);
+  git(repo, 'init', '-q');
+  writeFileSync(join(dir, '.gitignore'), `${readFileSync(join(dir, '.gitignore'), 'utf8')}*.log\ncoverage/\n`);
+  for (const path of ['tracked.txt', 'lib/my notes.txt', '.github/workflows/ci.yml']) writeIn(dir, path);
+  git(repo, 'add', 'plugin/tracked.txt', 'plugin/lib/my notes.txt', 'plugin/.github/workflows/ci.yml');
+  for (const path of ['untracked.txt', 'docs/a b.md', 'npm-debug.log', 'lib/debug.log', 'coverage/lcov.info', '.claude/settings.local.json', '.npmrc']) writeIn(dir, path);
+  writeIn(repo, 'outside.txt');
+  const { zip, ...f } = fakes();
+  await submit({ dir, ...f, env: ENV });
+  const [, { entries }] = f.calls.find(([s]) => s === 'upload');
+  for (const kept of ['tracked.txt', 'lib/my notes.txt', 'untracked.txt', 'docs/a b.md', 'index.js', '.gitignore']) assert.ok(entries.includes(kept), kept);
+  for (const left of ['npm-debug.log', 'lib/debug.log', 'coverage/lcov.info', '.claude/settings.local.json', '.npmrc', '.github/workflows/ci.yml', 'outside.txt', 'plugin/tracked.txt']) assert.ok(!entries.includes(left), left);
+});
+
+test('outside git the zip takes every file but the ones it always leaves out, names with spaces too', async () => {
+  const dir = plugin();
+  writeFileSync(join(dir, '.gitignore'), `${readFileSync(join(dir, '.gitignore'), 'utf8')}*.log\n`);
+  for (const path of ['npm-debug.log', 'lib/my notes.txt', '.claude/settings.local.json']) writeIn(dir, path);
+  const { zip, ...f } = fakes();
+  await submit({ dir, ...f, env: ENV });
+  const [, { entries }] = f.calls.find(([s]) => s === 'upload');
+  for (const kept of ['npm-debug.log', 'lib/my notes.txt', 'index.js', '.gitignore']) assert.ok(entries.includes(kept), kept);
+  assert.ok(!entries.includes('.claude/settings.local.json'));
 });
 
 test('a secret in a file check does not read, but submit sends, stops it before login', async () => {

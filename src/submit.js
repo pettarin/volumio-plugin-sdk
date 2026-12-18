@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,16 +10,24 @@ import { secretFindings } from './g2/secrets.js';
 import { MYVOLUMIO_WEB_API_KEY, STORE_URL, storeClient, storeLogin } from './store.js';
 import { notRunHere, toolGaps } from './tools.js';
 
-const SKIPPED = new Set(['node_modules', '.git', 'dist-plugin', '.github', '.npmrc', '.DS_Store', '.vscode', '.idea']);
+const SKIPPED = new Set(['node_modules', '.git', 'dist-plugin', '.github', '.npmrc', '.DS_Store', '.vscode', '.idea', '.claude']);
 const skipped = (name) => SKIPPED.has(name) || name.startsWith('.env') || name.endsWith('.zip');
 
-const sourceFiles = (root, rel = '') =>
+const walkedFiles = (root, rel = '') =>
   readdirSync(join(root, rel), { withFileTypes: true }).flatMap((e) => {
     if (skipped(e.name)) return [];
     const path = rel ? `${rel}/${e.name}` : e.name;
-    if (e.isDirectory()) return sourceFiles(root, path);
+    if (e.isDirectory()) return walkedFiles(root, path);
     return e.isFile() ? [path] : [];
   });
+
+const gitFiles = (root) => {
+  const git = spawnSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.'], { encoding: 'utf8' });
+  if (git.error || git.status !== 0) return undefined;
+  return [...new Set(git.stdout.split('\0'))].filter((path) => path && !path.split('/').some(skipped) && lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile());
+};
+
+const sourceFiles = (root) => gitFiles(root) ?? walkedFiles(root);
 
 export const zipSource = (dir, target, files = sourceFiles(dir).sort()) => {
   const result = spawnSync('zip', ['-X', '-q', target, '-@'], { cwd: dir, input: files.join('\n') });
@@ -101,6 +109,7 @@ const findingsError = (findings) => new Error(`Fix the findings first:\n${findin
 
 export async function submit({ dir, store = storeClient, login = storeLogin, prompt = terminalPrompt(), uuid = randomUUID, today = new Date(), zip = zipSource, secrets = secretFindings, warn = (text) => process.stderr.write(text), env = process.env }) {
   const checked = check(dir);
+  if (checked.source === 'package.json') throw new Error('volumio-plugin submit needs a volumio-plugin.json');
   if (checked.packageJsonWritten) warn(`${join(dir, 'package.json')} updated from volumio-plugin.json\n`);
   if (checked.findings.some(isError)) throw findingsError(checked.findings.filter(isError));
   const files = sourceFiles(dir).sort();
