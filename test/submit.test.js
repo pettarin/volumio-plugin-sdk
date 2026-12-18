@@ -85,11 +85,15 @@ test('a plugin with only package.json is refused before the zip and the sign-in'
   assert.deepEqual(f.calls, []);
 });
 
-test('a warning does not stop it', async () => {
+const README_WARNING = '  warning G1.file.readme  README is missing\n        fix: Add a README.md that says what the plugin does and how to set it up\n';
+
+test('a check warning goes to stderr as check prints it, and does not stop it', async () => {
   const dir = plugin();
   rmSync(join(dir, 'README.md'));
   const f = fakes();
   assert.deepEqual(await submit({ dir, ...f, env: ENV }), { id: 'my_radio', version: '0.1.0' });
+  assert.ok(f.warned.includes(README_WARNING), f.warned.join(''));
+  assert.deepEqual(steps(f.calls), ['zip', 'login', 'store', 'post', 'upload']);
 });
 
 test('without an API key it stops before any call', async () => {
@@ -130,6 +134,25 @@ test('a failed sign-in says what went wrong, and never echoes the answer', async
       return true;
     });
     assert.ok(!steps(f.calls).includes('store'));
+  }
+});
+
+test('a refused API key names VOLUMIO_STORE_API_KEY when it is set, and the SDK otherwise', async () => {
+  const SDK_KEY = "The MyVolumio sign-in refused the SDK's key; update @volumio/plugin-sdk";
+  const { VOLUMIO_STORE_API_KEY, ...withoutKey } = ENV;
+  const dir = plugin();
+  for (const [status, message] of [[400, 'API_KEY_INVALID'], [400, 'API key not valid. Please pass a valid API key.'], [403, 'Requests from this referer are blocked.']]) {
+    for (const [env, apiKey, expected] of [[ENV, 'K', 'VOLUMIO_STORE_API_KEY is not valid'], [withoutKey, 'SDK-KEY', SDK_KEY]]) {
+      const { login, ...f } = fakes();
+      const fetch = async () => new Response(JSON.stringify({ error: { code: status, message } }), { status });
+      const used = [];
+      const signIn = (credentials) => {
+        used.push(credentials.apiKey);
+        return storeLogin({ ...credentials, fetch });
+      };
+      await assert.rejects(submit({ dir, ...f, sdkKey: 'SDK-KEY', login: signIn, env }), { message: expected });
+      assert.deepEqual(used, [apiKey]);
+    }
   }
 });
 
@@ -337,6 +360,15 @@ test('a secret warning goes to stderr as check prints it, and does not stop it',
   const f = fakes();
   assert.deepEqual(await submit({ dir: plugin(), ...f, secrets: () => [warning], env: ENV }), { id: 'my_radio', version: '0.1.0' });
   assert.ok(f.warned.includes('  warning G2.secret.generic-api-key  index.js:2  generic-api-key (gitleaks): a string that looks like a secret, in the package\n        fix: If it is a secret: remove it\n'));
+});
+
+test('a warning that check and the secret scan both find is printed once', async () => {
+  const dir = plugin();
+  rmSync(join(dir, 'README.md'));
+  const same = { rule: 'G1.file.readme', severity: 'warning', message: 'README is missing', fix: 'Add a README.md that says what the plugin does and how to set it up' };
+  const f = fakes();
+  await submit({ dir, ...f, secrets: () => [same], env: ENV });
+  assert.equal(f.warned.join('').split(README_WARNING).length - 1, 1);
 });
 
 test('a package.json that check rewrote is said on stderr', async () => {
