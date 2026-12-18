@@ -43,7 +43,7 @@ export function readGated(dirs) {
   return { id, version, arches, pkg };
 }
 
-export function storeRecord(pkg, { arch, fileName, repository, today, githubOwner }) {
+export function storeRecord(pkg, { arch, fileName, repository, today }) {
   const info = pkg.volumio_info;
   return {
     category: info.plugin_type,
@@ -65,7 +65,6 @@ export function storeRecord(pkg, { arch, fileName, repository, today, githubOwne
     version: pkg.version,
     fileName,
     channel: 'beta',
-    ...(githubOwner ? { githubOwner } : {}),
   };
 }
 
@@ -76,7 +75,7 @@ export function missingArches(plugin, version, arches) {
 
 const isSubmissionDone = (plugin, version) => plugin.versions?.find((v) => v.version === version)?.channel === 'beta' && plugin.submission?.version !== version;
 
-export async function publish({ dirs, store, expectVersion, sleep, uuid, today, githubOwner }) {
+export async function publish({ dirs, store, expectVersion, sleep, uuid, today }) {
   const { id, version, arches, pkg } = readGated(dirs);
   if (expectVersion && expectVersion !== version) throw Object.assign(new Error(`superseded: built ${version}, expected ${expectVersion}`), { superseded: { built: version, expected: expectVersion } });
   let plugin = await store.getPlugin(id);
@@ -93,7 +92,7 @@ export async function publish({ dirs, store, expectVersion, sleep, uuid, today, 
     const { zip, provenance } = arches.find((a) => a.arch === arch);
     const fileName = `${uuid()}.zip`;
     await store.upload(zip, fileName);
-    await store.post(storeRecord(pkg, { arch, fileName, repository: `https://github.com/${provenance.source.repository}`, today, githubOwner }));
+    await store.post(storeRecord(pkg, { arch, fileName, repository: `https://github.com/${provenance.source.repository}`, today }));
     for (let attempt = 0; ; attempt += 1) {
       if (attempt === POLL_ATTEMPTS) throw new Error(`${arch} did not appear in the store`);
       if (attempt) await sleep(POLL_INTERVAL_MS);

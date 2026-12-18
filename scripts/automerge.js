@@ -140,12 +140,12 @@ const output = (values) => {
 const main = async () => {
   const result = decide(await gather());
   if (result.merge) {
-    output({ merge: 'true', pr: result.pr, folder: result.folder, version: result.version, method: result.method, comment: '' });
+    output({ merge: 'true', pr: result.pr, folder: result.folder, version: result.version, comment: '' });
     return;
   }
   const body = commentBody(result.reason);
   const comment = result.pr !== undefined && !result.isDraft && !(await alreadyCommented(result.pr, body)) ? body : '';
-  output({ merge: 'false', pr: result.pr, folder: '', version: '', method: 'squash', comment });
+  output({ merge: 'false', pr: result.pr, folder: '', version: '', comment });
 };
 
 main().catch((e) => {

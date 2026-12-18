@@ -2,8 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MARKER, commentBody, decide, isFromStore, oneFolder, pluginOf } from '../src/automerge.js';
 
+const APP = 'store-app[bot]';
+const submission = (changes = {}) => ({ version: '1.1.0', pr: 7, createdPlugin: false, needsMaintainer: false, ...changes });
+const submitted = (changes = {}, versions = [{ version: '1.0.0', channel: 'beta' }, { version: '1.1.0', channel: 'pending' }]) => ({
+  id: 'radio',
+  versions,
+  submission: submission(changes),
+});
 const facts = (changes = {}) => ({
-  prs: [{ number: 7, draft: false, user: { login: 'ann' } }],
+  prs: [{ number: 7, draft: false, user: { login: APP } }],
   files: [{ filename: 'radio/index.js' }],
   changedFiles: 1,
   folderOnMaster: true,
@@ -11,19 +18,20 @@ const facts = (changes = {}) => ({
   master: { id: 'radio', version: '1.0.0', arches: ['armhf', 'amd64'], missing: [] },
   idTaken: false,
   artifacts: ['radio-armhf', 'radio-amd64', 'radio-armhf-build', 'radio-amd64-build'],
-  author: 'ann',
+  author: APP,
   commitLogins: ['ann'],
   findings: ['G2.js.console-log'],
   permission: 'none',
+  fromStore: true,
   store: 'ok',
-  storePlugin: { id: 'radio', versions: [{ version: '1.0.0' }] },
+  storePlugin: submitted(),
   ...changes,
 });
 
 const refused = (changes, reason) => assert.deepEqual(decide(facts(changes)), { merge: false, pr: 7, reason });
 
 test('decide merges a plugin that passes every guard', () => {
-  assert.deepEqual(decide(facts()), { merge: true, pr: 7, folder: 'radio', version: '1.1.0', method: 'squash' });
+  assert.deepEqual(decide(facts()), { merge: true, pr: 7, folder: 'radio', version: '1.1.0' });
 });
 
 test('decide refuses when two pull requests have the head sha', () => {
@@ -41,7 +49,7 @@ test('decide refuses a draft pull request and marks it a draft, which gets no co
 });
 
 test('decide does not mark a refused pull request that is not a draft', () => {
-  assert.equal(decide(facts({ commitLogins: [], permission: 'none' })).isDraft, undefined);
+  assert.equal(decide(facts({ fromStore: false })).isDraft, undefined);
 });
 
 const TWO_FOLDERS = 'The pull request changes more than one plugin folder, or files outside a plugin folder.';
@@ -78,34 +86,41 @@ test('decide refuses a plugin that declares no architecture', () => {
   refused({ head: { id: 'radio', version: '1.1.0', arches: [], missing: [] } }, 'The CI did not build radio for (none).');
 });
 
-test('decide refuses an author with no commit in the folder and no write access', () => {
-  refused({ commitLogins: ['bob'], permission: 'read' }, 'ann has no merged commit in radio and no write access.');
+const SUBMIT_ONLY = 'Plugins come in through volumio plugin submit or volumio-plugin submit; a maintainer can still merge this by hand.';
+const createdBySubmission = () => submitted({ createdPlugin: true }, [{ version: '1.1.0', channel: 'pending' }]);
+const newFolder = (changes = {}) => ({ master: null, folderOnMaster: false, storePlugin: createdBySubmission(), ...changes });
+
+test('decide refuses a hand-made pull request, whoever the author is', () => {
+  refused({ fromStore: false, commitLogins: [], permission: 'none' }, SUBMIT_ONLY);
+  refused({ fromStore: false, author: 'ann', commitLogins: ['ann'] }, SUBMIT_ONLY);
+  refused({ fromStore: false, permission: 'write' }, SUBMIT_ONLY);
+  refused({ fromStore: false, permission: 'admin', commitLogins: ['ann'] }, SUBMIT_ONLY);
+  refused({ fromStore: undefined }, SUBMIT_ONLY);
+  refused({ fromStore: 'true' }, SUBMIT_ONLY);
 });
 
-test('decide refuses permission none', () => {
-  refused({ commitLogins: [], permission: 'none' }, 'ann has no merged commit in radio and no write access.');
+test('decide refuses a hand-made pull request for a new folder', () => {
+  refused(newFolder({ fromStore: false }), SUBMIT_ONLY);
 });
 
-test('decide merges an author with write access', () => {
-  assert.equal(decide(facts({ commitLogins: [], permission: 'write' })).merge, true);
+test('decide checks the one folder before it refuses a hand-made pull request', () => {
+  refused({ fromStore: false, files: [{ filename: 'README.md' }] }, TWO_FOLDERS);
 });
 
-test('decide merges an author with maintain or admin access', () => {
-  assert.equal(decide(facts({ commitLogins: [], permission: 'maintain' })).merge, true);
-  assert.equal(decide(facts({ commitLogins: [], permission: 'admin' })).merge, true);
+test('decide refuses a hand-made pull request before the build and the other rules', () => {
+  refused({ fromStore: false, artifacts: [], findings: null, store: 'error' }, SUBMIT_ONLY);
 });
 
-test('decide merges a new folder from any author', () => {
-  const merged = decide(facts({ master: null, folderOnMaster: false, commitLogins: [], permission: 'none', storePlugin: null }));
-  assert.deepEqual(merged, { merge: true, pr: 7, folder: 'radio', version: '1.1.0', method: 'squash' });
+test('decide merges a new folder the submission created', () => {
+  assert.deepEqual(decide(facts(newFolder())), { merge: true, pr: 7, folder: 'radio', version: '1.1.0' });
 });
 
 test('decide refuses a new folder whose id another folder has', () => {
-  refused({ master: null, folderOnMaster: false, idTaken: true, storePlugin: null }, 'The plugin id radio is already used.');
+  refused(newFolder({ idTaken: true }), 'The plugin id radio is already used.');
 });
 
-test('decide refuses a new folder whose id is in the store', () => {
-  refused({ master: null, folderOnMaster: false }, 'The plugin id radio is already used.');
+test('decide refuses a new folder whose plugin is in the store but not in this repository', () => {
+  refused({ master: null, folderOnMaster: false }, 'radio is in the store but not in this repository; a maintainer merges its first submission.');
 });
 
 test('decide refuses an id that changed', () => {
@@ -115,19 +130,18 @@ test('decide refuses an id that changed', () => {
 
 test('decide refuses a version equal to master', () => {
   const head = { id: 'radio', version: '1.0.0', arches: ['armhf', 'amd64'], missing: [] };
-  refused({ head }, 'Version 1.0.0 is not greater than 1.0.0.');
+  const storePlugin = submitted({ version: '1.0.0' }, [{ version: '1.0.0', channel: 'pending' }]);
+  refused({ head, storePlugin }, 'Version 1.0.0 is not greater than 1.0.0.');
 });
 
 test('decide refuses a version already in the store', () => {
-  refused({ storePlugin: { versions: [{ version: '1.1.0' }] } }, 'Version 1.1.0 is already in the store.');
+  const storePlugin = submitted({}, [{ version: '1.1.0', channel: 'beta' }, { version: '1.1.0', channel: 'pending' }]);
+  refused({ storePlugin }, 'Version 1.1.0 is already in the store.');
 });
 
 test('decide refuses a version lower than one in the store', () => {
-  refused({ storePlugin: { versions: [{ version: '1.0.0' }, { version: '1.2.0' }] } }, 'Version 1.1.0 is not greater than 1.2.0 in the store.');
-});
-
-test('decide merges an existing folder the store does not know', () => {
-  assert.equal(decide(facts({ storePlugin: null })).merge, true);
+  const storePlugin = submitted({}, [{ version: '1.0.0', channel: 'beta' }, { version: '1.2.0', channel: 'beta' }, { version: '1.1.0', channel: 'pending' }]);
+  refused({ storePlugin }, 'Version 1.1.0 is not greater than 1.2.0 in the store.');
 });
 
 test('decide refuses a version that is not semver', () => {
@@ -216,8 +230,7 @@ test('decide refuses an architecture with unsafe characters', () => {
 });
 
 test('decide treats a folder as new only when folderOnMaster is false', () => {
-  refused({ folderOnMaster: undefined, master: null, storePlugin: null }, 'The plugin in radio on master cannot be read; a maintainer must merge.');
-  refused({ folderOnMaster: undefined, commitLogins: [], permission: 'none' }, 'ann has no merged commit in radio and no write access.');
+  refused({ folderOnMaster: undefined, master: null }, 'The plugin in radio on master cannot be read; a maintainer must merge.');
 });
 
 test('decide refuses an architecture that is not a string', () => {
@@ -228,7 +241,8 @@ test('decide refuses an architecture that is not a string', () => {
 test('decide refuses a version that is valid only once semver cleans it', () => {
   for (const version of ['v1.1.0', ' 1.1.0', '1.1.0\n']) {
     const head = { id: 'radio', version, arches: ['armhf', 'amd64'], missing: [] };
-    refused({ head }, `Version ${version} is not a valid version.`);
+    const storePlugin = submitted({ version }, [{ version, channel: 'pending' }]);
+  refused({ head, storePlugin }, `Version ${version} is not a valid version.`);
   }
 });
 
@@ -241,17 +255,10 @@ test('decide refuses a build whose findings cannot be read', () => {
 });
 
 test('decide refuses root findings in a new folder too', () => {
-  const facts_ = { master: null, folderOnMaster: false, commitLogins: [], storePlugin: null, findings: ['G2.shell.download'] };
+  const facts_ = newFolder({ commitLogins: [], findings: ['G2.shell.download'] });
   refused(facts_, 'The build has findings on what runs as root: G2.shell.download.');
 });
 
-const APP = 'store-app[bot]';
-const submission = (changes = {}) => ({ version: '1.1.0', pr: 7, createdPlugin: false, needsMaintainer: false, ...changes });
-const submitted = (changes = {}, versions = [{ version: '1.0.0', channel: 'beta' }, { version: '1.1.0', channel: 'pending' }]) => ({
-  id: 'radio',
-  versions,
-  submission: submission(changes),
-});
 const storeFacts = (changes = {}) => ({
   prs: [{ number: 7, draft: false, user: { login: APP } }],
   author: APP,
@@ -264,16 +271,12 @@ const storeFacts = (changes = {}) => ({
 const NO_SUBMISSION = 'The store holds no submission of radio 1.1.0; a maintainer must merge.';
 const NEEDS_MAINTAINER = 'The first submission of a plugin already in the repository waits for a maintainer.';
 
-test('decide merges a store submission with a pending version by rebase, without the authorship rule', () => {
-  assert.deepEqual(decide(facts(storeFacts())), { merge: true, pr: 7, folder: 'radio', version: '1.1.0', method: 'rebase' });
+test('decide merges a store submission with a pending version', () => {
+  assert.deepEqual(decide(facts(storeFacts())), { merge: true, pr: 7, folder: 'radio', version: '1.1.0' });
 });
 
-test('decide applies the authorship rule to the same pull request when it is not from the store', () => {
-  refused(storeFacts({ fromStore: false }), `${APP} has no merged commit in radio and no write access.`);
-});
-
-test('decide treats only fromStore true as a store submission', () => {
-  refused(storeFacts({ fromStore: 'true' }), `${APP} has no merged commit in radio and no write access.`);
+test('decide refuses the same pull request when it is not from the store', () => {
+  refused(storeFacts({ fromStore: false }), SUBMIT_ONLY);
 });
 
 test('decide refuses a store submission that waits for a maintainer', () => {
@@ -299,23 +302,15 @@ test('decide refuses a store submission when the store did not answer, before re
   refused(storeFacts({ store: 'error', storePlugin: null }), 'The store did not answer; a maintainer can merge by hand.');
 });
 
-test('decide merges a new folder whose plugin the store submission created', () => {
-  const merged = decide(facts(storeFacts({ master: null, folderOnMaster: false, storePlugin: submitted({ createdPlugin: true }, [{ version: '1.1.0', channel: 'pending' }]) })));
-  assert.deepEqual(merged, { merge: true, pr: 7, folder: 'radio', version: '1.1.0', method: 'rebase' });
-});
-
 test('decide refuses a new folder from the store whose plugin the submission did not create', () => {
-  refused(storeFacts({ master: null, folderOnMaster: false }), 'The plugin id radio is already used.');
+  const reason = 'radio is in the store but not in this repository; a maintainer merges its first submission.';
+  refused(storeFacts({ master: null, folderOnMaster: false }), reason);
+  refused(storeFacts({ master: null, folderOnMaster: false, storePlugin: submitted({ createdPlugin: undefined }) }), reason);
 });
 
 test('decide refuses a new folder from the store whose id another folder has', () => {
   const storePlugin = submitted({ createdPlugin: true }, [{ version: '1.1.0', channel: 'pending' }]);
   refused(storeFacts({ master: null, folderOnMaster: false, idTaken: true, storePlugin }), 'The plugin id radio is already used.');
-});
-
-test('decide refuses a new folder not from the store even when a submission created the plugin', () => {
-  const storePlugin = submitted({ createdPlugin: true }, [{ version: '1.1.0', channel: 'pending' }]);
-  refused({ master: null, folderOnMaster: false, storePlugin }, 'The plugin id radio is already used.');
 });
 
 test('decide keeps the other rules for a store submission', () => {
@@ -334,19 +329,10 @@ test('decide refuses a store submission whose version is not above a beta one in
   refused(storeFacts({ storePlugin: submitted({}, versions) }), 'Version 1.1.0 is not greater than 1.2.0 in the store.');
 });
 
-test('decide does not count a pending store version as already in the store, for any pull request', () => {
-  const storePlugin = { id: 'radio', versions: [{ version: '1.0.0', channel: 'beta' }, { version: '1.1.0', channel: 'pending' }] };
-  assert.deepEqual(decide(facts({ storePlugin })), { merge: true, pr: 7, folder: 'radio', version: '1.1.0', method: 'squash' });
-});
-
-test('decide does not count a pending store version as the newest', () => {
-  const storePlugin = { id: 'radio', versions: [{ version: '1.0.0', channel: 'beta' }, { version: '1.2.0', channel: 'pending' }] };
-  assert.equal(decide(facts({ storePlugin })).merge, true);
-});
-
 test('decide still refuses a version the store holds as beta or stable', () => {
   for (const channel of ['beta', 'stable']) {
-    refused({ storePlugin: { versions: [{ version: '1.1.0', channel }] } }, 'Version 1.1.0 is already in the store.');
+    const storePlugin = submitted({}, [{ version: '1.1.0', channel }, { version: '1.1.0', channel: 'pending' }]);
+    refused({ storePlugin }, 'Version 1.1.0 is already in the store.');
   }
 });
 

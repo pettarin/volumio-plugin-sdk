@@ -23,7 +23,7 @@ const USAGE = `Usage:
   volumio-plugin deploy <device> [plugin-dir] [--arch <arch> | --zip <zip>]
   volumio-plugin logs <device> [--seconds <n>]
   volumio-plugin sandbox <zip> [--json]
-  volumio-plugin publish <gated-dir>... [--version <v>] [--owner <github:login>]
+  volumio-plugin publish <gated-dir>... [--version <v>]
 `;
 
 const plural = (n, word) => `${n || 'no'} ${word}${n === 1 ? '' : 's'}`;
@@ -89,7 +89,6 @@ const stdoutClosed = new Promise((resolve) => {
 });
 
 const STORE_ENV = ['VOLUMIO_STORE_API_KEY', 'VOLUMIO_STORE_EMAIL', 'VOLUMIO_STORE_PASSWORD'];
-const GITHUB_OWNER = /^github:[A-Za-z0-9-]{1,39}$/;
 
 const INIT_REQUIRED = ['id', 'type', 'function', 'title', 'description'];
 
@@ -203,11 +202,7 @@ const commands = {
     return result.findings.some((f) => f.severity === 'error') ? 1 : 0;
   },
   async publish(args) {
-    const { values, positionals: dirs } = parse(args, { version: { type: 'string' }, owner: { type: 'string' } });
-    if (values.owner !== undefined && !GITHUB_OWNER.test(values.owner)) {
-      process.stderr.write(`--owner must be github:<login>, a GitHub login of 1 to 39 letters, digits or hyphens: ${JSON.stringify(values.owner)}\n`);
-      return 2;
-    }
+    const { values, positionals: dirs } = parse(args, { version: { type: 'string' } });
     const missing = STORE_ENV.filter((k) => !env[k]);
     if (!dirs.length || missing.length) {
       if (missing.length) process.stderr.write(`Missing ${missing.join(', ')}\n`);
@@ -226,7 +221,7 @@ const commands = {
     };
     let result;
     try {
-      result = await publish({ dirs, store, expectVersion: values.version, githubOwner: values.owner, sleep, uuid: randomUUID, today: new Date() });
+      result = await publish({ dirs, store, expectVersion: values.version, sleep, uuid: randomUUID, today: new Date() });
     } catch (e) {
       if (!e?.superseded) throw e;
       process.stdout.write(`Superseded: built ${e.superseded.built}, expected ${e.superseded.expected}. Nothing published.\n`);

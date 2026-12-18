@@ -202,20 +202,12 @@ const submitted = (plugin, version, channel = 'pending') => ({
   submission: { version, pr: 7, createdPlugin: false, needsMaintainer: false },
 });
 
-test('storeRecord adds githubOwner only when given', () => {
+test('storeRecord and publish carry no githubOwner', async () => {
   const args = { arch: 'armhf', fileName: 'u.zip', repository: 'https://github.com/volumio/sources', today: new Date(2027, 0, 5) };
-  assert.equal(storeRecord(PKG, { ...args, githubOwner: 'github:ann' }).githubOwner, 'github:ann');
-  assert.equal(Object.hasOwn(storeRecord(PKG, args), 'githubOwner'), false);
-});
-
-test('publish puts githubOwner on every record it posts, and leaves it out when not given', async () => {
-  const dirs = [gated({ arch: 'armhf' }), gated({ arch: 'amd64' })];
-  const withOwner = fakeStore([null, stored([['1.0.0', ['armhf']]]), stored([['1.0.0', ['armhf', 'amd64']]])]);
-  await publish({ dirs, githubOwner: 'github:ann', ...deps(withOwner) });
-  assert.deepEqual(withOwner.records.map((r) => r.githubOwner), ['github:ann', 'github:ann']);
-  const without = fakeStore([null, stored([['1.0.0', ['armhf']]])]);
-  await publish({ dirs: [gated()], ...deps(without) });
-  assert.equal(Object.hasOwn(without.records[0], 'githubOwner'), false);
+  assert.equal(Object.hasOwn(storeRecord(PKG, { ...args, githubOwner: 'github:ann' }), 'githubOwner'), false);
+  const store = fakeStore([null, stored([['1.0.0', ['armhf']]])]);
+  await publish({ dirs: [gated()], githubOwner: 'github:ann', ...deps(store) });
+  assert.equal(Object.hasOwn(store.records[0], 'githubOwner'), false);
 });
 
 test('publish over a pending version uploads every arch and waits until the store moves it to beta', async () => {
@@ -256,16 +248,8 @@ test('publish still refuses a stable version that a submission names, before any
   assert.deepEqual(store.calls, ['get']);
 });
 
-test('publish through the CLI refuses an --owner that is not github:<login>, before signing in', () => {
-  for (const owner of ['ann', 'github:', 'gitlab:ann', 'github:ann b', 'github:a_b', `github:${'a'.repeat(40)}`, 'github:ann\n']) {
-    const run = spawnSync(process.execPath, [CLI, 'publish', gated(), '--owner', owner], { encoding: 'utf8', env: STORE_ENV });
-    assert.equal(run.status, 2, owner);
-    assert.match(run.stderr, /--owner must be github:<login>/);
-  }
-});
-
-test('publish through the CLI takes a valid --owner and goes on to read the artifacts', () => {
-  const run = spawnSync(process.execPath, [CLI, 'publish', gated({ errors: 1 }), '--owner', `github:Ann-${'b'.repeat(35)}`], { encoding: 'utf8', env: STORE_ENV });
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /gate error/);
+test('publish through the CLI treats --owner as an unknown option', () => {
+  const run = spawnSync(process.execPath, [CLI, 'publish', gated(), '--owner', 'github:ann'], { encoding: 'utf8', env: STORE_ENV });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /Unknown option '--owner'/);
 });
