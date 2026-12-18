@@ -26,7 +26,8 @@ export const zipSource = (dir, target, files = sourceFiles(dir).sort()) => {
   if (result.error || result.status !== 0) throw new Error(`zip failed: ${result.error?.message ?? result.stderr}`);
 };
 
-const authorName = (author) => String((typeof author === 'string' ? author : author?.name) ?? '').split(/[<(]/)[0].trim();
+const authorName = (author) =>
+  String((typeof author === 'string' ? author : author?.name) ?? '').split(/[<(]/)[0].split(/\s+/).filter((word) => word && !word.includes('@')).join(' ');
 
 export function submitRecord(pkg, manifest, { fileName, today }) {
   const info = pkg.volumio_info ?? {};

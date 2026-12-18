@@ -210,7 +210,7 @@ test('submitRecord takes the name of an author string or object, and keeps the r
     engines: { volumio: '>=4' }, volumio_info: { plugin_type: 'miscellanea', prettyName: 'P', icon: 'fa-x', details: 'dd', changelog: 'c', os: ['bookworm'] },
   });
   const options = { fileName: 'f.zip', today: TODAY };
-  for (const [author, name] of [['Ann <ann@example.com> (https://ann.example.com)', 'Ann'], ['Bob (https://bob.example.com)', 'Bob'], ['Cy', 'Cy'], [{ name: 'Di', email: 'di@example.com', url: 'https://di.example.com' }, 'Di']]) {
+  for (const [author, name] of [['Ann <ann@example.com> (https://ann.example.com)', 'Ann'], ['Bob (https://bob.example.com)', 'Bob'], ['Cy', 'Cy'], ['Ann ann@x.io', 'Ann'], ['Ann Lee ann@x.io (https://ann.example.com)', 'Ann Lee'], [{ name: 'Di', email: 'di@example.com', url: 'https://di.example.com' }, 'Di']]) {
     const record = submitRecord(pkg(author), { arch: ['arm64'] }, options);
     assert.equal(record.author, name);
     assert.deepEqual(record.repository, { type: 'git', url: 'https://github.com/a/p' });
